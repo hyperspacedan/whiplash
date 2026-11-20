@@ -77,7 +77,10 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
     if (parentId) node.parentId = parentId;
     if (kind === GROUP_KIND) {
       const size = n.get("size") as Size | null;
-      if (size) node.style = { width: size.w, height: size.h };
+      if (size) {
+        node.width = size.w;
+        node.height = size.h;
+      }
       node.zIndex = -1;
     }
     const eph = nodeEph.get(id);
@@ -109,9 +112,10 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
     const todo = new Set(ids);
     if (structural) {
       // Children's effective parentId depends on parent existence/kind.
+      const direct = new Set(todo);
       nodes.forEach((n, id) => {
         const p = n.get("parentId");
-        if (typeof p === "string" && todo.has(p)) todo.add(id);
+        if (typeof p === "string" && direct.has(p)) todo.add(id);
       });
     }
     for (const id of todo) {
@@ -151,7 +155,9 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
       const list: FlowEdge[] = [];
       edges.forEach((_e, id) => {
         const c = edgeCache.get(id);
-        if (c && nodeCache.has(c.source) && nodeCache.has(c.target)) list.push(c);
+        if (!c) return;
+        if (nodeCache.has(c.source) && nodeCache.has(c.target)) list.push(c);
+        else if (edgeSel.delete(id)) edgeCache.set(id, buildEdge(id)!);
       });
       const prev = snapshot.edges;
       const same = prev.length === list.length && prev.every((e, i) => e === list[i]);
@@ -197,8 +203,8 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
         structural = true;
       } else {
         ids.add(ev.path[0] as string);
-        // kind/parentId live on the node map itself (path length 1)
-        if (ev.path.length === 1) structural = true;
+        // Only a kind change can alter which nodes count as valid parents.
+        if (ev.path.length === 1 && (ev as Y.YMapEvent<unknown>).keysChanged.has("kind")) structural = true;
       }
     }
     refreshNodes(ids, structural);
@@ -236,7 +242,12 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
               if (c.dragging !== undefined) setEph(c.id, { dragging: c.dragging });
               break;
             case "dimensions":
-              setEph(c.id, { measured: { width: c.dimensions?.width, height: c.dimensions?.height } });
+              if (c.dimensions) {
+                const m = nodeEph.get(c.id)?.measured;
+                if (m?.width !== c.dimensions.width || m?.height !== c.dimensions.height) {
+                  setEph(c.id, { measured: { width: c.dimensions.width, height: c.dimensions.height } });
+                }
+              }
               break;
             case "select":
               setEph(c.id, { selected: c.selected });

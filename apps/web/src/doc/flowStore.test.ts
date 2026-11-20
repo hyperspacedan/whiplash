@@ -3,7 +3,7 @@ import * as Y from "yjs";
 import { getBoardMaps } from "./board";
 import { addEdge } from "./edges";
 import { createFlowStore } from "./flowStore";
-import { addNode, setNodeParent } from "./nodes";
+import { addNode, setNodeParent, updateNodeData } from "./nodes";
 import { docToTopology } from "./topology";
 
 function setup() {
@@ -127,7 +127,8 @@ describe("flowStore", () => {
     expect(s.nodes[0].id).toBe(g);
     expect(s.nodes[0].type).toBe("group");
     expect(s.nodes[0].zIndex).toBe(-1);
-    expect(s.nodes[0].style).toEqual({ width: 320, height: 200 });
+    expect(s.nodes[0].width).toBe(320);
+    expect(s.nodes[0].height).toBe(200);
     expect(s.nodes.find((n) => n.id === c)!.parentId).toBe(g);
   });
 
@@ -165,5 +166,56 @@ describe("flowStore", () => {
     addNode(doc, { kind: "redis", position: { x: 0, y: 0 } });
     expect(listener).not.toHaveBeenCalled();
     expect(store.getSnapshot().nodes).toHaveLength(1);
+  });
+
+  it("moving a group keeps children identity; data edit rebuilds only that node", () => {
+    const { doc, store } = setup();
+    const g = addNode(doc, { kind: "group", position: { x: 0, y: 0 } });
+    const c = addNode(doc, { kind: "postgres", position: { x: 1, y: 1 }, parentId: g });
+    const d = addNode(doc, { kind: "redis", position: { x: 0, y: 0 } });
+    const prev = store.getSnapshot();
+    store.onNodesChange([{ type: "position", id: g, position: { x: 9, y: 9 } }]);
+    const next = store.getSnapshot();
+    expect(next.nodes.find((n) => n.id === c)).toBe(prev.nodes.find((n) => n.id === c));
+    updateNodeData(doc, d, "label", "Hello");
+    const after = store.getSnapshot();
+    expect(after.nodes.find((n) => n.id === d)!.data.label).toBe("Hello");
+    expect(after.nodes.find((n) => n.id === c)).toBe(next.nodes.find((n) => n.id === c));
+    expect(after.nodes.find((n) => n.id === g)).toBe(next.nodes.find((n) => n.id === g));
+  });
+
+  it("ignores undefined or unchanged dimensions", () => {
+    const { doc, store } = setup();
+    const id = addNode(doc, { kind: "postgres", position: { x: 0, y: 0 } });
+    store.onNodesChange([{ type: "dimensions", id, dimensions: { width: 10, height: 20 } }]);
+    const listener = vi.fn();
+    store.subscribe(listener);
+    const prev = store.getSnapshot();
+    store.onNodesChange([{ type: "dimensions", id, dimensions: { width: 10, height: 20 } }]);
+    store.onNodesChange([{ type: "dimensions", id, resizing: true }]);
+    expect(listener).not.toHaveBeenCalled();
+    expect(store.getSnapshot()).toBe(prev);
+  });
+
+  it("prunes edge selection when an endpoint is dangling", () => {
+    const { doc, store } = setup();
+    const a = addNode(doc, { kind: "postgres", position: { x: 0, y: 0 } });
+    const b = addNode(doc, { kind: "redis", position: { x: 0, y: 0 } });
+    const e = addEdge(doc, { source: a, target: b })!;
+    store.setSelection([], [e]);
+    getBoardMaps(doc).nodes.delete(b); // peer deleted endpoint, edge left behind
+    expect(store.getSnapshot().edges).toHaveLength(0);
+    getBoardMaps(doc).nodes.set(b, getBoardMaps(doc).nodes.get(a)!.clone());
+    expect(store.getSnapshot().edges[0].selected).toBeFalsy();
+  });
+
+  it("notifies subscribers on remote updates", () => {
+    const { doc, store } = setup();
+    const other = new Y.Doc();
+    addNode(other, { kind: "postgres", position: { x: 0, y: 0 } });
+    const listener = vi.fn();
+    store.subscribe(listener);
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(other), "remote");
+    expect(listener).toHaveBeenCalled();
   });
 });
