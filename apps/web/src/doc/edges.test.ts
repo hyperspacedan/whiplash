@@ -28,6 +28,17 @@ describe("edges", () => {
     expect(addEdge(doc, { source: a, target: a })).toBeTypeOf("string");
   });
 
+  it("rejects edges touching note or group nodes", () => {
+    const { doc, a } = setup();
+    const note = addNode(doc, { kind: "note", position: { x: 0, y: 0 } });
+    const group = addNode(doc, { kind: "group", position: { x: 0, y: 0 } });
+    expect(addEdge(doc, { source: a, target: note })).toBeNull();
+    expect(addEdge(doc, { source: note, target: a })).toBeNull();
+    expect(addEdge(doc, { source: a, target: group })).toBeNull();
+    expect(addEdge(doc, { source: group, target: a, kind: "replication" })).toBeNull();
+    expect(docToTopology(doc).edges).toHaveLength(0);
+  });
+
   it("sets kind and label, removes", () => {
     const { doc, a, b } = setup();
     const id = addEdge(doc, { source: a, target: b })!;

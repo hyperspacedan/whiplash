@@ -53,6 +53,19 @@ describe("parseTopology", () => {
     );
     expect(s.ok).toBe(false);
   });
+  it("rejects edges whose endpoint is a note or group", () => {
+    const nodes = [
+      node(),
+      node({ id: "a", kind: "note", role: null, text: "hi" }),
+      node({ id: "g", kind: "group", role: null, size: { w: 300, h: 200 } }),
+    ];
+    expect(parseTopology(topo({ nodes, edges: [{ id: "e1", source: "n1", target: "a", kind: "traffic" }] }))).toEqual({
+      ok: false,
+      error: "edges.0.target: notes and groups cannot be connected",
+    });
+    const r = parseTopology(topo({ nodes, edges: [{ id: "e1", source: "g", target: "n1", kind: "traffic" }] }));
+    expect(r).toEqual({ ok: false, error: "edges.0.source: notes and groups cannot be connected" });
+  });
   it("rejects unknown kind", () => {
     expect(parseTopology(topo({ nodes: [node({ kind: "bogus" })], edges: [] })).ok).toBe(false);
   });

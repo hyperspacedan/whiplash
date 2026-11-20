@@ -31,9 +31,10 @@ test("drag postgres from palette creates a node", async ({ page }) => {
   await expect(node.getByTestId("node-label")).toHaveText("PostgreSQL");
 });
 
-test("dropping outside the canvas creates nothing", async ({ page }) => {
-  const search = await centre(page.getByTestId("palette-search"));
-  await dragToCanvas(page, "postgres", search);
+test("dropping outside the canvas or on its panels creates nothing", async ({ page }) => {
+  await dragToCanvas(page, "postgres", await centre(page.getByTestId("palette-search")));
+  await dragToCanvas(page, "postgres", await centre(page.locator(".react-flow__minimap")));
+  await dragToCanvas(page, "postgres", await centre(page.locator(".react-flow__controls")));
   await expect(page.getByTestId("node")).toHaveCount(0);
 });
 
@@ -45,8 +46,10 @@ test("palette search filters", async ({ page }) => {
 
 test("palette groups by role", async ({ page }) => {
   const palette = page.getByTestId("palette");
-  await expect(palette.getByRole("heading", { name: "Database" })).toBeVisible();
-  await expect(palette.getByRole("heading", { name: "Cache" })).toBeVisible();
+  await expect(palette.getByRole("heading", { name: "Database", level: 2 })).toBeVisible();
+  await expect(palette.getByRole("heading", { name: "Cache", level: 2 })).toBeVisible();
+  // Tailwind compiles: `rounded-md` on palette items resolves to 6px.
+  await expect(page.getByTestId("palette-item-postgres")).toHaveCSS("border-radius", "6px");
   await expect(page.getByTestId("palette-item-note")).toBeVisible();
   await expect(page.getByTestId("palette-item-group")).toBeVisible();
 });
@@ -98,4 +101,44 @@ test("connecting two nodes renders a traffic edge", async ({ page }) => {
   const edge = page.getByTestId("edge");
   await expect(edge).toHaveCount(1);
   await expect(edge).toHaveAttribute("data-edge-kind", "traffic");
+
+  // Hovering the edge recolours stroke and arrowhead together.
+  const colours = () =>
+    edge.evaluate((g) => ({
+      stroke: getComputedStyle(g.querySelector("path.wl-edge-path")!).stroke,
+      arrow: getComputedStyle(g.querySelector("marker path")!).fill,
+    }));
+  const idle = await colours();
+  expect(idle.arrow).toBe(idle.stroke);
+  const box = (await edge.locator("path.wl-edge-path").boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect.poll(async () => (await colours()).stroke).not.toBe(idle.stroke);
+  const hovered = await colours();
+  expect(hovered.arrow).toBe(hovered.stroke);
+});
+
+test("notes and groups cannot be connected", async ({ page }) => {
+  const c = await centre(page.locator(".react-flow"));
+  await dragToCanvas(page, "note", { x: c.x - 200, y: c.y });
+  await dragToCanvas(page, "group", { x: c.x + 200, y: c.y });
+  await expect(page.locator("[data-testid=node][data-kind=note] .react-flow__handle")).toHaveCount(0);
+  await expect(page.locator("[data-testid=node][data-kind=group] .react-flow__handle")).toHaveCount(0);
+});
+
+test("resizing a group commits its new size", async ({ page }) => {
+  const c = await centre(page.locator(".react-flow"));
+  await dragToCanvas(page, "group", c);
+  const group = page.locator("[data-testid=node][data-kind=group]");
+  await group.getByTestId("node-label").click();
+  const before = (await group.boundingBox())!;
+  const handle = await centre(page.locator(".react-flow__resize-control.handle.bottom.right"));
+  await page.mouse.move(handle.x, handle.y);
+  await page.mouse.down();
+  await page.mouse.move(handle.x + 80, handle.y + 50, { steps: 10 });
+  await page.mouse.up();
+  // Deselect: the size must persist from the doc, not the live preview.
+  await page.mouse.click(c.x - 300, c.y - 220);
+  await expect.poll(async () => (await group.boundingBox())!.width).toBeGreaterThan(before.width + 50);
+  const after = (await group.boundingBox())!;
+  expect(after.height).toBeGreaterThan(before.height + 30);
 });

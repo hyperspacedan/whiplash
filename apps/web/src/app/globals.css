@@ -334,7 +334,8 @@ body {
 .wl-marker {
   fill: var(--edge);
 }
-.wl-marker-selected {
+.react-flow__edge.selected .wl-marker,
+.react-flow__edge:hover .wl-marker {
   fill: var(--brand);
 }
 .wl-edge-label {

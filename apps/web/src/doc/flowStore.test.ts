@@ -154,7 +154,7 @@ describe("flowStore", () => {
     expect(store.getSnapshot().edges).toHaveLength(0);
   });
 
-  it("reflects remote-origin changes and destroy() unobserves", () => {
+  it("reflects remote-origin changes and destroy() stops notifying", () => {
     const { doc, store } = setup();
     const other = new Y.Doc();
     addNode(other, { kind: "postgres", position: { x: 0, y: 0 } });
@@ -165,7 +165,7 @@ describe("flowStore", () => {
     store.destroy();
     addNode(doc, { kind: "redis", position: { x: 0, y: 0 } });
     expect(listener).not.toHaveBeenCalled();
-    expect(store.getSnapshot().nodes).toHaveLength(1);
+    expect(store.getSnapshot().nodes).toHaveLength(2); // still readable on demand
   });
 
   it("moving a group keeps children identity; data edit rebuilds only that node", () => {
@@ -235,5 +235,76 @@ describe("flowStore", () => {
     n = store.getSnapshot().nodes[0];
     expect(n.width).toBe(410);
     expect(n.height).toBe(260);
+  });
+  describe("lazy doc observation", () => {
+    // Yjs keeps observer lists on each type's event handlers; reading them is the only
+    // direct way to assert "nothing attached".
+    const handlerCount = (doc: Y.Doc) => {
+      const { nodes, edges } = getBoardMaps(doc);
+      const h = (t: unknown) => t as { _dEH: { l: unknown[] }; _eH: { l: unknown[] } };
+      return h(nodes)._dEH.l.length + h(nodes)._eH.l.length + h(edges)._dEH.l.length + h(edges)._eH.l.length;
+    };
+
+    it("attaches no observers before the first subscribe, yet getSnapshot is correct and stable", () => {
+      const doc = new Y.Doc();
+      const store = createFlowStore(doc);
+      expect(handlerCount(doc)).toBe(0);
+      const a = addNode(doc, { kind: "postgres", position: { x: 0, y: 0 } });
+      const s1 = store.getSnapshot();
+      expect(s1.nodes.map((n) => n.id)).toEqual([a]);
+      expect(store.getSnapshot()).toBe(s1);
+      const b = addNode(doc, { kind: "redis", position: { x: 0, y: 0 } });
+      const e = addEdge(doc, { source: a, target: b })!;
+      const s2 = store.getSnapshot();
+      expect(s2.nodes.map((n) => n.id)).toEqual([a, b]);
+      expect(s2.edges.map((x) => x.id)).toEqual([e]);
+      expect(s2.nodes[0]).toBe(s1.nodes[0]); // unchanged node keeps identity
+      getBoardMaps(doc).nodes.delete(b); // deletes don't bump the state vector
+      expect(store.getSnapshot().nodes.map((n) => n.id)).toEqual([a]);
+      expect(store.getSnapshot().edges).toEqual([]);
+      expect(handlerCount(doc)).toBe(0);
+    });
+
+    it("detaches after the last unsubscribe and re-subscribes correctly", () => {
+      const doc = new Y.Doc();
+      const store = createFlowStore(doc);
+      const l1 = vi.fn();
+      const l2 = vi.fn();
+      const u1 = store.subscribe(l1);
+      const u2 = store.subscribe(l2);
+      expect(handlerCount(doc)).toBeGreaterThan(0);
+      addNode(doc, { kind: "postgres", position: { x: 0, y: 0 } });
+      expect(l1).toHaveBeenCalledTimes(1);
+      u1();
+      u1(); // idempotent
+      expect(handlerCount(doc)).toBeGreaterThan(0);
+      u2();
+      expect(handlerCount(doc)).toBe(0);
+
+      const before = store.getSnapshot();
+      const c = addNode(doc, { kind: "redis", position: { x: 0, y: 0 } });
+      expect(l2).toHaveBeenCalledTimes(1);
+      const l3 = vi.fn();
+      store.subscribe(l3);
+      const after = store.getSnapshot();
+      expect(after.nodes.map((n) => n.id)).toContain(c);
+      expect(after.nodes[0]).toBe(before.nodes[0]);
+      addNode(doc, { kind: "note", position: { x: 0, y: 0 } });
+      expect(l3).toHaveBeenCalledTimes(1);
+      expect(store.getSnapshot().nodes).toHaveLength(3);
+    });
+
+    it("destroy() detaches and is idempotent", () => {
+      const doc = new Y.Doc();
+      const store = createFlowStore(doc);
+      const l = vi.fn();
+      store.subscribe(l);
+      store.destroy();
+      store.destroy();
+      expect(handlerCount(doc)).toBe(0);
+      addNode(doc, { kind: "postgres", position: { x: 0, y: 0 } });
+      expect(l).not.toHaveBeenCalled();
+      expect(store.getSnapshot().nodes).toHaveLength(1);
+    });
   });
 });

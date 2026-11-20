@@ -1,6 +1,6 @@
 import type * as Y from "yjs";
 import { getCatalogEntry } from "../domain/catalog";
-import { GROUP_KIND, type Topology, TopologyEdge, TopologyNode } from "../domain/topology";
+import { GROUP_KIND, isConnectableKind, type Topology, TopologyEdge, TopologyNode } from "../domain/topology";
 import { getBoardMaps, type Size, type XY } from "./board";
 import { IMPORT_ORIGIN } from "./origins";
 import { createNodeMap } from "./nodes";
@@ -45,7 +45,10 @@ export function docToTopology(doc: Y.Doc): Topology {
   });
   const outEdges: TopologyEdge[] = [];
   edges.forEach((e) => {
-    if (!nodes.has(e.source) || !nodes.has(e.target)) return;
+    const s = nodes.get(e.source);
+    const t = nodes.get(e.target);
+    if (!s || !t) return;
+    if (!isConnectableKind(s.get("kind") as string) || !isConnectableKind(t.get("kind") as string)) return;
     const edge: TopologyEdge = { id: e.id, source: e.source, target: e.target, kind: e.kind };
     if (e.label !== undefined) edge.label = e.label;
     outEdges.push(edge);

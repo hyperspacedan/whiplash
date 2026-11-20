@@ -79,7 +79,8 @@ export function useDnD() {
       (e.target as Element | null)?.releasePointerCapture?.(e.pointerId);
       // The ghost is pointer-events:none, so it never shadows the real target.
       const under = document.elementFromPoint(e.clientX, e.clientY);
-      if (kind && under?.closest(".react-flow")) {
+      const onPane = !!under?.closest(".react-flow") && !under.closest(".react-flow__panel");
+      if (kind && onPane) {
         dropAt(kind, screenToFlowPosition({ x: e.clientX, y: e.clientY }));
       }
       end();
@@ -105,6 +106,7 @@ export function useDnD() {
       const el = document.querySelector(".react-flow");
       if (!el) return;
       const r = el.getBoundingClientRect();
+      // Panels (MiniMap/Controls) never overlap the centre, so this always lands on the pane.
       dropAt(kind, screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 }));
     },
     [dropAt, screenToFlowPosition],

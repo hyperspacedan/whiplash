@@ -56,7 +56,7 @@ function ComponentNodeImpl({ data }: NodeProps<FlowNode>) {
             <span className="text-muted">load</span>
             <span>
               <span className={over ? "font-medium text-danger" : undefined}>{formatRps(rps)}</span>
-              <span className="text-subtle"> / {formatRps(capacityRps)} rps</span>
+              <span className="text-muted"> / {formatRps(capacityRps)} rps</span>
             </span>
           </div>
           {utilisation !== null && (

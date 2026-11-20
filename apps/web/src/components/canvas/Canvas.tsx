@@ -14,7 +14,6 @@ import { useCallback, useState } from "react";
 import type { FlowNode } from "../../doc/flowStore";
 import { useFlowStore } from "../../hooks/useFlowStore";
 import { useBoard } from "../editor/BoardContext";
-import { EdgeMarkers } from "./edges/EdgeShell";
 import { ReplicationEdge } from "./edges/ReplicationEdge";
 import { TrafficEdge } from "./edges/TrafficEdge";
 import { ComponentNode } from "./nodes/ComponentNode";
@@ -28,10 +27,12 @@ const DELETE_KEYS = ["Delete", "Backspace"];
 const FIT_VIEW_OPTIONS = { maxZoom: 1, padding: 0.2 };
 const PRO_OPTIONS = { hideAttribution: false };
 
+/** MiniMap applies this as an inline `fill`, so `light-dark()` follows the colour scheme. */
 function minimapColor(node: FlowNode): string {
   if (node.type === "group") return "transparent";
-  if (node.type === "note") return "#fcd34d";
-  return ACCENTS[getKindVisual(node.data.kind).accent]?.light ?? "#a1a1aa";
+  if (node.type === "note") return "light-dark(#fcd34d, #a16207)";
+  const a = ACCENTS[getKindVisual(node.data.kind).accent] ?? ACCENTS.zinc;
+  return `light-dark(${a.light}, ${a.dark})`;
 }
 
 /**
@@ -57,7 +58,6 @@ export function Canvas() {
 
   return (
     <div className="relative h-full w-full" data-testid="canvas">
-      <EdgeMarkers />
       <ReactFlow<FlowNode>
         nodes={nodes}
         edges={edges}

@@ -1,46 +1,42 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type * as Y from "yjs";
 import { createFlowStore, type FlowStore } from "../../doc/flowStore";
 import { createBoardUndoManager } from "../../doc/undo";
 
-export type Board = { doc: Y.Doc; store: FlowStore; undo: Y.UndoManager };
+/**
+ * `undo` is null until the provider's effect has run (it registers doc
+ * listeners, so it is never created during render). Undo/redo callers treat
+ * null as "not ready" and no-op.
+ */
+export type Board = { doc: Y.Doc; store: FlowStore; undo: Y.UndoManager | null };
 
 const BoardContext = createContext<Board | null>(null);
 
-const destroyed = new WeakSet<Board>();
-
-function createBoard(doc: Y.Doc): Board {
-  return { doc, store: createFlowStore(doc), undo: createBoardUndoManager(doc) };
-}
-
-function destroyBoard(board: Board) {
-  destroyed.add(board);
-  board.store.destroy();
-  board.undo.destroy();
-}
-
 /**
- * Owns the flow store + undo manager for one Y.Doc: created once per doc,
- * destroyed on unmount or doc change. The board is created during the first
- * render so the server/first paint is complete; StrictMode's simulated
- * unmount/remount (or a doc swap) recreates it in the effect.
+ * Owns the flow store + undo manager for one Y.Doc.
+ * - The flow store is safe to create during render: it attaches doc observers
+ *   only while it has subscribers, so an abandoned render leaks nothing.
+ * - The undo manager registers doc listeners, so it lives in an effect and is
+ *   destroyed on unmount / doc change.
  */
 export function BoardProvider({ doc, children }: { doc: Y.Doc; children: ReactNode }) {
-  // Holds service objects only, never nodes/edges (those live in the doc).
-  const [board, setBoard] = useState<Board>(() => createBoard(doc));
+  const store = useMemo(() => createFlowStore(doc), [doc]);
+  // Service object only (never nodes/edges); set from the effect that owns it.
+  const [undoState, setUndoState] = useState<{ doc: Y.Doc; undo: Y.UndoManager } | null>(null);
+
+  useEffect(() => () => store.destroy(), [store]);
 
   useEffect(() => {
-    if (board.doc !== doc || destroyed.has(board)) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- re-create external resources after a remount/doc swap
-      setBoard(createBoard(doc));
-      return;
-    }
-    return () => destroyBoard(board);
-  }, [board, doc]);
+    const undo = createBoardUndoManager(doc);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- publishing an effect-owned external resource
+    setUndoState({ doc, undo });
+    return () => undo.destroy();
+  }, [doc]);
 
-  if (board.doc !== doc) return null;
+  const undo = undoState?.doc === doc ? undoState.undo : null;
+  const board = useMemo<Board>(() => ({ doc, store, undo }), [doc, store, undo]);
   return <BoardContext.Provider value={board}>{children}</BoardContext.Provider>;
 }
 

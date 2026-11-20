@@ -1,6 +1,6 @@
 import { nanoid } from "nanoid";
 import type * as Y from "yjs";
-import type { EdgeKind } from "../domain/topology";
+import { isConnectableKind, type EdgeKind } from "../domain/topology";
 import { getBoardMaps } from "./board";
 import { LOCAL_ORIGIN } from "./origins";
 
@@ -11,7 +11,11 @@ export function addEdge(
 ): string | null {
   const { nodes, edges } = getBoardMaps(doc);
   const kind = input.kind ?? "traffic";
-  if (!nodes.has(input.source) || !nodes.has(input.target)) return null;
+  const source = nodes.get(input.source);
+  const target = nodes.get(input.target);
+  if (!source || !target) return null;
+  // Notes and groups annotate the board; they never carry traffic.
+  if (!isConnectableKind(source.get("kind") as string) || !isConnectableKind(target.get("kind") as string)) return null;
   for (const e of edges.values()) {
     if (e.source === input.source && e.target === input.target && e.kind === kind) return null;
   }

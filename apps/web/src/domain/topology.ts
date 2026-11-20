@@ -5,6 +5,11 @@ import { ROLES } from "./roles";
 export const NOTE_KIND = "note";
 export const GROUP_KIND = "group";
 
+/** Notes and groups are annotations: edges may not attach to them. */
+export function isConnectableKind(kind: string): boolean {
+  return kind !== NOTE_KIND && kind !== GROUP_KIND;
+}
+
 export const EDGE_KINDS = ["traffic", "replication"] as const;
 export type EdgeKind = (typeof EDGE_KINDS)[number];
 
@@ -91,6 +96,8 @@ export const TopologySchema = z
       for (const end of ["source", "target"] as const) {
         if (!ids.has(e[end])) {
           ctx.addIssue({ code: "custom", path: ["edges", i, end], message: `references missing node '${e[end]}'` });
+        } else if (!isConnectableKind(kindById.get(e[end])!)) {
+          ctx.addIssue({ code: "custom", path: ["edges", i, end], message: "notes and groups cannot be connected" });
         }
       }
     });

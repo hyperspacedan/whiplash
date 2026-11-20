@@ -125,9 +125,9 @@ export function Palette() {
         ) : (
           sections.map((s) => (
             <section key={s.id} aria-labelledby={`palette-${s.id}`} className="mt-3">
-              <h3 id={`palette-${s.id}`} className="px-2 pb-1 text-[11px] font-medium tracking-wide text-muted uppercase">
+              <h2 id={`palette-${s.id}`} className="px-2 pb-1 text-[11px] font-medium tracking-wide text-muted uppercase">
                 {s.title}
-              </h3>
+              </h2>
               <ul>
                 {s.items.map((item) => (
                   <PaletteItem
@@ -148,7 +148,7 @@ export function Palette() {
         )}
       </nav>
 
-      <p className="border-t border-border px-4 py-2.5 text-[11px] leading-4 text-subtle">
+      <p className="border-t border-border px-4 py-2.5 text-[11px] leading-4 text-muted">
         Drag onto the canvas, or press Enter
       </p>
       {ghost ? <Ghost ghost={ghost} /> : null}

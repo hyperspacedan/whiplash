@@ -7,7 +7,7 @@ import { Palette } from "../palette/Palette";
 
 function Logo() {
   return (
-    <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden className="flex-none text-brand">
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden className="flex-none text-brand">
       <circle cx="5" cy="6" r="2.5" fill="currentColor" />
       <circle cx="19" cy="6" r="2.5" fill="currentColor" opacity="0.55" />
       <circle cx="12" cy="18" r="2.5" fill="currentColor" opacity="0.8" />
@@ -29,7 +29,7 @@ export function Editor({ topBarActions, inspector }: { topBarActions?: ReactNode
           className="flex h-14 flex-none items-center gap-3 border-b border-border bg-surface px-4"
         >
           <Logo />
-          <h1 className="text-3xl leading-none font-bold tracking-tight">Whiplash</h1>
+          <h1 className="text-xl leading-none font-semibold tracking-tight">Whiplash</h1>
           <span className="hidden border-l border-border pl-3 text-[13px] text-muted sm:inline">
             System architecture canvas
           </span>

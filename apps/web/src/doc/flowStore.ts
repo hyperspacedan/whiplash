@@ -1,5 +1,5 @@
 import type { Connection, Edge, EdgeChange, Node, NodeChange } from "@xyflow/react";
-import type * as Y from "yjs";
+import * as Y from "yjs";
 import { getCatalogEntry } from "../domain/catalog";
 import type { Role } from "../domain/roles";
 import { GROUP_KIND, NOTE_KIND, type EdgeKind } from "../domain/topology";
@@ -195,6 +195,8 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
     }
   }
   function batch(fn: () => void) {
+    // While detached the caches may lag the doc; catch up before layering ephemeral state.
+    if (!observing && batching === 0) syncDetached();
     batching++;
     try {
       fn();
@@ -224,12 +226,76 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
     refreshEdges(ev.keysChanged);
     flush();
   };
-  nodes.observeDeep(onNodesDeep);
-  edges.observe(onEdges);
 
-  refreshNodes(nodes.keys(), false);
-  refreshEdges(edges.keys());
-  rebuildSnapshot();
+  // ---- Lazy doc observation ----
+  // Observers attach on the first subscribe and detach after the last
+  // unsubscribe, so creating a store (e.g. during a React render) has no side
+  // effects on the doc. While detached, getSnapshot() re-syncs on demand by
+  // comparing Yjs snapshots (state vector + delete set), keeping it stable.
+  let observing = false;
+  let syncedAt: Y.Snapshot | null = null;
+
+  const sameJSON = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+  /** Rebuild caches from the doc, keeping the identity of unchanged entries. */
+  function fullSync() {
+    for (const id of [...nodeCache.keys()]) {
+      if (!nodes.has(id)) {
+        nodeCache.delete(id);
+        nodeEph.delete(id);
+        nodesDirty = true;
+      }
+    }
+    nodes.forEach((_n, id) => {
+      const built = buildNode(id)!;
+      const prev = nodeCache.get(id);
+      if (!prev || !sameJSON(prev, built)) {
+        nodeCache.set(id, built);
+        nodesDirty = true;
+      }
+    });
+    for (const id of [...edgeCache.keys()]) {
+      if (!edges.has(id)) {
+        edgeCache.delete(id);
+        edgeSel.delete(id);
+        edgesDirty = true;
+      }
+    }
+    edges.forEach((_e, id) => {
+      const built = buildEdge(id)!;
+      const prev = edgeCache.get(id);
+      if (!prev || !sameJSON(prev, built)) {
+        edgeCache.set(id, built);
+        edgesDirty = true;
+      }
+    });
+  }
+
+  function syncDetached() {
+    const now = Y.snapshot(doc);
+    if (!syncedAt || !Y.equalSnapshots(now, syncedAt)) {
+      fullSync();
+      syncedAt = now;
+    }
+    rebuildSnapshot();
+  }
+
+  function attach() {
+    if (observing) return;
+    syncDetached();
+    nodes.observeDeep(onNodesDeep);
+    edges.observe(onEdges);
+    observing = true;
+    syncedAt = null;
+  }
+
+  function detach() {
+    if (!observing) return;
+    nodes.unobserveDeep(onNodesDeep);
+    edges.unobserve(onEdges);
+    observing = false;
+    syncedAt = Y.snapshot(doc); // caches are in sync with the doc right now
+  }
 
   function setEph(id: string, patch: NodeEphemeral) {
     if (!nodes.has(id)) return;
@@ -239,10 +305,20 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
 
   return {
     subscribe(cb) {
+      attach();
       listeners.add(cb);
-      return () => listeners.delete(cb);
+      let active = true;
+      return () => {
+        if (!active) return;
+        active = false;
+        listeners.delete(cb);
+        if (listeners.size === 0) detach();
+      };
     },
-    getSnapshot: () => snapshot,
+    getSnapshot() {
+      if (!observing) syncDetached();
+      return snapshot;
+    },
     onNodesChange(changes) {
       batch(() => {
         for (const c of changes) {
@@ -269,6 +345,8 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
               break;
             case "remove":
               removeNodes(doc, [c.id]);
+              // Drop per-user state now; while detached no observer would.
+              if (!nodes.has(c.id)) nodeEph.delete(c.id);
               break;
             default:
               break; // add/replace come through doc ops
@@ -317,10 +395,10 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
         refreshEdges(touchedE);
       });
     },
+    /** Detach from the doc and drop listeners. Idempotent; the store stays readable. */
     destroy() {
-      nodes.unobserveDeep(onNodesDeep);
-      edges.unobserve(onEdges);
       listeners.clear();
+      detach();
     },
   };
 }
