@@ -3,7 +3,7 @@ import * as Y from "yjs";
 import { getBoardMaps } from "./board";
 import { addNode, moveNode } from "./nodes";
 import { docToTopology, loadTopology } from "./topology";
-import { createBoardUndoManager, UNDO_TRACKED_ORIGINS } from "./undo";
+import { createBoardUndoManager, createGestureController, UNDO_TRACKED_ORIGINS } from "./undo";
 
 describe("undo manager", () => {
   beforeEach(() => vi.useFakeTimers());
@@ -68,5 +68,53 @@ describe("undo manager", () => {
     b.clear();
     a.undo();
     expect(b.undoStack).toHaveLength(0);
+  });
+});
+
+describe("gesture controller", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("a continuous gesture with a >500ms pause is one undo step", () => {
+    const doc = new Y.Doc();
+    const id = addNode(doc, { kind: "postgres", position: { x: 0, y: 0 } });
+    const um = createBoardUndoManager(doc);
+    const g = createGestureController(um);
+    vi.advanceTimersByTime(1000);
+    g.beginContinuousGesture();
+    for (let i = 1; i <= 5; i++) moveNode(doc, id, { x: i, y: i });
+    vi.advanceTimersByTime(1000);
+    for (let i = 6; i <= 10; i++) moveNode(doc, id, { x: i, y: i });
+    g.endContinuousGesture();
+    expect(um.captureTimeout).toBe(500);
+    // The next edit starts a new step.
+    moveNode(doc, id, { x: 99, y: 99 });
+    um.undo();
+    expect(docToTopology(doc).nodes[0].position).toEqual({ x: 10, y: 10 });
+    um.undo();
+    expect(docToTopology(doc).nodes[0].position).toEqual({ x: 0, y: 0 });
+    expect(docToTopology(doc).nodes).toHaveLength(1);
+  });
+
+  it("a gesture does not merge into the preceding edit", () => {
+    const doc = new Y.Doc();
+    const um = createBoardUndoManager(doc);
+    const g = createGestureController(um);
+    const id = addNode(doc, { kind: "postgres", position: { x: 0, y: 0 } });
+    g.beginContinuousGesture();
+    moveNode(doc, id, { x: 5, y: 5 });
+    g.endContinuousGesture();
+    um.undo();
+    expect(docToTopology(doc).nodes).toHaveLength(1);
+    expect(docToTopology(doc).nodes[0].position).toEqual({ x: 0, y: 0 });
+  });
+
+  it("works with a null manager", () => {
+    const g = createGestureController(null);
+    expect(() => {
+      g.endGesture();
+      g.beginContinuousGesture();
+      g.endContinuousGesture();
+    }).not.toThrow();
   });
 });

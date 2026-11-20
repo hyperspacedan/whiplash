@@ -128,3 +128,33 @@ describe("parseTopology", () => {
     expect(r.ok && r.topology.nodes[0].replicas).toBe(1);
   });
 });
+
+describe("parseTopology hardening", () => {
+  const one = (n: Record<string, unknown>) => parseTopology(topo({ nodes: [n], edges: [] }));
+  const err = (r: ReturnType<typeof parseTopology>) => (r.ok ? null : r.error);
+  const grp = (over: Record<string, unknown> = {}) =>
+    node({ id: "g", kind: "group", role: null, size: { w: 300, h: 200 }, ...over });
+
+  it("rejects non-positive group sizes", () => {
+    expect(err(one(grp({ size: { w: 0, h: 200 } })))).toMatch(/^nodes\.0\.size\.w: /);
+    expect(err(one(grp({ size: { w: 300, h: -5 } })))).toMatch(/^nodes\.0\.size\.h: /);
+  });
+  it("rejects node and edge ids outside [A-Za-z0-9_-]{1,64}", () => {
+    expect(err(one(node({ id: "has space" })))).toMatch(/^nodes\.0\.id: /);
+    expect(err(one(node({ id: "x".repeat(65) })))).toMatch(/^nodes\.0\.id: /);
+    expect(one(node({ id: "V1StGXR8_Z5jdHi6B-myT" })).ok).toBe(true);
+    const r = parseTopology(topo({ edges: [{ id: "e/1", source: "n2", target: "n1", kind: "traffic" }] }));
+    expect(err(r)).toMatch(/^edges\.0\.id: /);
+  });
+  it("defaults an omitted parentId to null", () => {
+    const { parentId: _p, ...n } = node();
+    void _p;
+    const r = one(n);
+    expect(r.ok && r.topology.nodes[0].parentId).toBeNull();
+  });
+  it("rejects text on non-note nodes", () => {
+    expect(err(one(node({ text: "hi" })))).toMatch(/^nodes\.0\.text: /);
+    expect(err(one(grp({ text: "hi" })))).toMatch(/^nodes\.0\.text: /);
+    expect(one(node({ kind: "note", role: null, text: "hi" })).ok).toBe(true);
+  });
+});

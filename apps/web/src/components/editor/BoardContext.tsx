@@ -3,20 +3,18 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type * as Y from "yjs";
 import { createFlowStore, type FlowStore } from "../../doc/flowStore";
-import { createBoardUndoManager } from "../../doc/undo";
+import { createBoardUndoManager, createGestureController, type GestureController } from "../../doc/undo";
 
 /**
  * `undo` is null until the provider's effect has run (it registers doc
  * listeners, so it is never created during render). Undo/redo callers treat
- * null as "not ready" and no-op.
+ * null as "not ready" and no-op; the gesture helpers no-op too.
  */
 export type Board = {
   doc: Y.Doc;
   store: FlowStore;
   undo: Y.UndoManager | null;
-  /** Close the current undo step: call after every discrete gesture so the next edit never merges into it. */
-  endGesture: () => void;
-};
+} & GestureController;
 
 const BoardContext = createContext<Board | null>(null);
 
@@ -28,7 +26,14 @@ const BoardContext = createContext<Board | null>(null);
  *   destroyed on unmount / doc change.
  */
 export function BoardProvider({ doc, children }: { doc: Y.Doc; children: ReactNode }) {
-  const store = useMemo(() => createFlowStore(doc), [doc]);
+  // Service object only (never nodes/edges), keyed by doc; lazy init so it is created once per doc.
+  const [storeState, setStoreState] = useState(() => ({ doc, store: createFlowStore(doc) }));
+  let store = storeState.store;
+  if (storeState.doc !== doc) {
+    // Doc changed: replace the store during render (safe: observers attach lazily on subscribe).
+    store = createFlowStore(doc);
+    setStoreState({ doc, store });
+  }
   // Service object only (never nodes/edges); set from the effect that owns it.
   const [undoState, setUndoState] = useState<{ doc: Y.Doc; undo: Y.UndoManager } | null>(null);
 
@@ -42,10 +47,7 @@ export function BoardProvider({ doc, children }: { doc: Y.Doc; children: ReactNo
   }, [doc]);
 
   const undo = undoState?.doc === doc ? undoState.undo : null;
-  const board = useMemo<Board>(
-    () => ({ doc, store, undo, endGesture: () => undo?.stopCapturing() }),
-    [doc, store, undo],
-  );
+  const board = useMemo<Board>(() => ({ doc, store, undo, ...createGestureController(undo) }), [doc, store, undo]);
   return <BoardContext.Provider value={board}>{children}</BoardContext.Provider>;
 }
 

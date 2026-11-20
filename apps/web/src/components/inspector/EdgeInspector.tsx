@@ -45,7 +45,16 @@ export function EdgeInspector({ edge }: { edge: FlowEdge }) {
           ))}
         </select>
       </Field>
-      <TextField label="Label" testId="edge-inspector-label" value={edge.data?.label ?? ""} onCommit={(v) => void commit(() => setEdgeLabel(doc, edge.id, v.trim()))} />
+      <TextField
+        label="Label"
+        testId="edge-inspector-label"
+        value={edge.data?.label ?? ""}
+        onCommit={(v) => {
+          const next = v.trim();
+          // Unchanged after trimming: write nothing, so no empty undo step.
+          if (next !== (edge.data?.label ?? "")) commit(() => setEdgeLabel(doc, edge.id, next));
+        }}
+      />
       <button
         type="button"
         data-testid="inspector-delete"

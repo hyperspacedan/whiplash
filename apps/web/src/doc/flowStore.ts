@@ -2,10 +2,11 @@ import type { Connection, Edge, EdgeChange, Node, NodeChange } from "@xyflow/rea
 import * as Y from "yjs";
 import { getCatalogEntry } from "../domain/catalog";
 import type { Role } from "../domain/roles";
-import { GROUP_KIND, NOTE_KIND, type EdgeKind } from "../domain/topology";
+import { GROUP_KIND, NOTE_KIND, isConnectableKind, type EdgeKind } from "../domain/topology";
 import { getBoardMaps, type EdgeRecord, type Size, type XY } from "./board";
 import { addEdge, removeEdges } from "./edges";
 import { moveNode, removeNodes } from "./nodes";
+import { LOCAL_ORIGIN } from "./origins";
 
 export type FlowNodeData = {
   kind: string;
@@ -149,6 +150,12 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
     }
   }
 
+  /** Edges render only between existing component nodes (notes/groups never carry traffic). */
+  function connectable(id: string): boolean {
+    const n = nodeCache.get(id);
+    return !!n && isConnectableKind(n.data.kind);
+  }
+
   function rebuildSnapshot() {
     let next = snapshot;
     if (nodesDirty) {
@@ -166,7 +173,7 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
       edges.forEach((_e, id) => {
         const c = edgeCache.get(id);
         if (!c) return;
-        if (nodeCache.has(c.source) && nodeCache.has(c.target)) list.push(c);
+        if (connectable(c.source) && connectable(c.target)) list.push(c);
         else if (edgeSel.delete(id)) edgeCache.set(id, buildEdge(id)!);
       });
       const prev = snapshot.edges;
@@ -199,7 +206,8 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
     if (!observing && batching === 0) syncDetached();
     batching++;
     try {
-      fn();
+      // One transaction: a multi-node drag tick is a single Yjs update / undo item.
+      doc.transact(fn, LOCAL_ORIGIN);
     } finally {
       batching--;
     }

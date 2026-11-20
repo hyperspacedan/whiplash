@@ -1,6 +1,6 @@
 import type * as Y from "yjs";
 import { getCatalogEntry } from "../domain/catalog";
-import { GROUP_KIND, isConnectableKind, type Topology, TopologyEdge, TopologyNode } from "../domain/topology";
+import { GROUP_KIND, NOTE_KIND, isConnectableKind, type Topology, TopologyEdge, TopologyNode } from "../domain/topology";
 import { getBoardMaps, type Size, type XY } from "./board";
 import { IMPORT_ORIGIN } from "./origins";
 import { createNodeMap } from "./nodes";
@@ -40,7 +40,7 @@ export function docToTopology(doc: Y.Doc): Topology {
       notes: (data.notes as string | undefined) ?? "",
       size: size ? { w: size.w, h: size.h } : null,
     };
-    if (typeof data.text === "string") out.text = data.text;
+    if (kind === NOTE_KIND && typeof data.text === "string") out.text = data.text;
     outNodes.push(out);
   });
   const outEdges: TopologyEdge[] = [];

@@ -32,7 +32,17 @@ export function NodeInspector({ node }: { node: FlowNode }) {
       {data.kind === NOTE_KIND ? (
         <TextField multiline label="Text" testId="inspector-text" value={data.text ?? ""} onCommit={(v) => save("text", v)} />
       ) : (
-        <TextField label="Label" testId="inspector-label" value={data.label} onCommit={(v) => (v.trim() ? save("label", v.trim()) : "Label can't be empty")} />
+        <TextField
+          label="Label"
+          testId="inspector-label"
+          value={data.label}
+          onCommit={(v) => {
+            const next = v.trim();
+            if (!next) return "Label can't be empty";
+            // Unchanged after trimming: write nothing, so no empty undo step.
+            return next === data.label ? null : save("label", next);
+          }}
+        />
       )}
       {isComponent && (
         <>

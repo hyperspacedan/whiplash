@@ -9,8 +9,10 @@ import {
   useReactFlow,
   type EdgeTypes,
   type NodeTypes,
+  type OnBeforeDelete,
   type OnNodeDrag,
   type OnSelectionChangeParams,
+  type SelectionDragHandler,
 } from "@xyflow/react";
 import { useCallback, useState } from "react";
 import type { FlowNode } from "../../doc/flowStore";
@@ -44,7 +46,7 @@ function minimapColor(node: FlowNode): string {
  * routed into the store, which writes the doc (or its ephemeral layer).
  */
 export function Canvas() {
-  const { doc, store, endGesture } = useBoard();
+  const { doc, store, endGesture, beginContinuousGesture, endContinuousGesture } = useBoard();
   const { getInternalNode } = useReactFlow();
   const { nodes, edges } = useFlowStore(store);
   // Per-user UI state only: reveals all handles while dragging a connection.
@@ -58,9 +60,11 @@ export function Canvas() {
       ),
     [store],
   );
+  // A drag is one continuous gesture: one undo step however long the pointer pauses.
+  const onDragStart = useCallback(() => beginContinuousGesture(), [beginContinuousGesture]);
   // Re-parent each dragged node by where its centre landed (groups never move between parents).
-  const onNodeDragStop = useCallback<OnNodeDrag<FlowNode>>(
-    (_event, _node, dragged) => {
+  const finishDrag = useCallback(
+    (dragged: FlowNode[]) => {
       const nodes = store.getSnapshot().nodes;
       const groupIds = nodes.filter((n) => n.type === "group").map((n) => n.id);
       for (const d of dragged) {
@@ -77,25 +81,30 @@ export function Canvas() {
         if ((hit?.id ?? null) === (current.parentId ?? null)) continue;
         setNodeParent(doc, d.id, hit?.id ?? null, hit ? { x: abs.x - hit.origin.x, y: abs.y - hit.origin.y } : abs);
       }
-      endGesture(); // after any re-parent, so the whole drag is one step
+      endContinuousGesture(); // after any re-parent, so the whole drag is one step
     },
-    [doc, store, getInternalNode, endGesture],
+    [doc, store, getInternalNode, endContinuousGesture],
   );
-  // Deletions (Delete/Backspace) and connections are discrete gestures.
-  const onNodesChange = useCallback<typeof store.onNodesChange>(
-    (changes) => {
-      store.onNodesChange(changes);
-      if (changes.some((c) => c.type === "remove")) endGesture();
+  const onNodeDragStop = useCallback<OnNodeDrag<FlowNode>>((_e, _n, dragged) => finishDrag(dragged), [finishDrag]);
+  const onSelectionDragStop = useCallback<SelectionDragHandler<FlowNode>>((_e, dragged) => finishDrag(dragged), [finishDrag]);
+
+  // React Flow's delete cascades to the children of a deleted group; keep only
+  // what the user selected (children survive, freed in place by removeNodes).
+  const onBeforeDelete = useCallback<OnBeforeDelete<FlowNode>>(
+    async ({ nodes, edges }) => {
+      endGesture(); // the delete never merges into the previous step
+      const ids = new Set(nodes.map((n) => n.id));
+      const kept = nodes.filter((n) => n.selected || !n.parentId || !ids.has(n.parentId));
+      const keptIds = new Set(kept.map((n) => n.id));
+      return {
+        nodes: kept,
+        edges: edges.filter((e) => e.selected || keptIds.has(e.source) || keptIds.has(e.target)),
+      };
     },
-    [store, endGesture],
+    [endGesture],
   );
-  const onEdgesChange = useCallback<typeof store.onEdgesChange>(
-    (changes) => {
-      store.onEdgesChange(changes);
-      if (changes.some((c) => c.type === "remove")) endGesture();
-    },
-    [store, endGesture],
-  );
+  // Fires once after both the edge and the node removal batches: one undo step.
+  const onDelete = useCallback(() => endGesture(), [endGesture]);
   const onConnect = useCallback<typeof store.onConnect>(
     (c) => {
       endGesture();
@@ -114,10 +123,15 @@ export function Canvas() {
         edges={edges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
+        onNodesChange={store.onNodesChange}
+        onEdgesChange={store.onEdgesChange}
+        onBeforeDelete={onBeforeDelete}
+        onDelete={onDelete}
         onConnect={onConnect}
+        onNodeDragStart={onDragStart}
         onNodeDragStop={onNodeDragStop}
+        onSelectionDragStart={onDragStart}
+        onSelectionDragStop={onSelectionDragStop}
         onConnectStart={onConnectStart}
         onConnectEnd={onConnectEnd}
         onSelectionChange={onSelectionChange}

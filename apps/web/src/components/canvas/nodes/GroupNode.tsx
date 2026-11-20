@@ -18,14 +18,16 @@ export const GROUP_MIN_SIZE = { w: 160, h: 100 };
  * and committed to the doc once, on resize end.
  */
 function GroupNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
-  const { doc, endGesture } = useBoard();
+  const { doc, beginContinuousGesture, endContinuousGesture } = useBoard();
 
+  // A resize is one continuous gesture: one undo step however long the pointer pauses.
+  const onResizeStart = useCallback(() => beginContinuousGesture(), [beginContinuousGesture]);
   const onResizeEnd = useCallback<OnResizeEnd>(
     (_event, p) => {
       resizeNode(doc, id, { w: Math.round(p.width), h: Math.round(p.height) });
-      endGesture();
+      endContinuousGesture();
     },
-    [doc, id, endGesture],
+    [doc, id, endContinuousGesture],
   );
 
   return (
@@ -34,6 +36,7 @@ function GroupNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
         isVisible={!!selected}
         minWidth={GROUP_MIN_SIZE.w}
         minHeight={GROUP_MIN_SIZE.h}
+        onResizeStart={onResizeStart}
         onResizeEnd={onResizeEnd}
       />
       <div data-testid="node" data-kind="group" className="wl-group">

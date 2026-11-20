@@ -24,18 +24,21 @@ export const NodeDataSchema = z.object({
 export type NodeData = z.infer<typeof NodeDataSchema>;
 export type NodeDataField = keyof NodeData;
 
+/** Board element ids: nanoid-compatible, bounded. */
+export const ELEMENT_ID = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, "id must be 1-64 characters of A-Z, a-z, 0-9, _ or -");
+
 export const TopologyNodeSchema = NodeDataSchema.extend({
-  id: z.string().min(1),
+  id: ELEMENT_ID,
   kind: z.string().min(1),
   role: z.enum(ROLES).nullable(),
   position: z.object({ x: z.number(), y: z.number() }),
-  parentId: z.string().nullable(),
-  size: z.object({ w: z.number(), h: z.number() }).nullable().optional(),
+  parentId: z.string().nullable().default(null),
+  size: z.object({ w: z.number().positive(), h: z.number().positive() }).nullable().optional(),
 });
 export type TopologyNode = z.infer<typeof TopologyNodeSchema>;
 
 export const TopologyEdgeSchema = z.object({
-  id: z.string().min(1),
+  id: ELEMENT_ID,
   source: z.string().min(1),
   target: z.string().min(1),
   kind: z.enum(EDGE_KINDS),
@@ -56,6 +59,9 @@ export const TopologySchema = z
         ctx.addIssue({ code: "custom", path: ["nodes", i, "id"], message: `duplicate node id '${n.id}'` });
       }
       ids.add(n.id);
+      if (n.text !== undefined && n.kind !== NOTE_KIND) {
+        ctx.addIssue({ code: "custom", path: ["nodes", i, "text"], message: "text is only valid on notes" });
+      }
       if (n.kind === NOTE_KIND || n.kind === GROUP_KIND) {
         if (n.role !== null) {
           ctx.addIssue({ code: "custom", path: ["nodes", i, "role"], message: `role must be null for kind '${n.kind}'` });

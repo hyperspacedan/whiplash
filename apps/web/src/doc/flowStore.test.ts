@@ -308,3 +308,30 @@ describe("flowStore", () => {
     });
   });
 });
+
+describe("flowStore hardening", () => {
+  it("a multi-node drag tick is a single Yjs update", () => {
+    const { doc, store } = setup();
+    const ids = [0, 1, 2].map((i) => addNode(doc, { kind: "postgres", position: { x: i, y: 0 } }));
+    const onUpdate = vi.fn();
+    doc.on("update", onUpdate);
+    store.onNodesChange(ids.map((id, i) => ({ type: "position" as const, id, position: { x: i + 10, y: 5 }, dragging: true })));
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(docToTopology(doc).nodes.every((n) => n.position.y === 5)).toBe(true);
+  });
+
+  it("skips edges whose endpoint is a note or group (raw doc injection)", () => {
+    const { doc, store } = setup();
+    const a = addNode(doc, { kind: "postgres", position: { x: 0, y: 0 } });
+    const b = addNode(doc, { kind: "redis", position: { x: 0, y: 0 } });
+    const note = addNode(doc, { kind: "note", position: { x: 0, y: 0 } });
+    const { edges } = getBoardMaps(doc);
+    edges.set("bad", { id: "bad", source: a, target: note, kind: "traffic" });
+    edges.set("ok", { id: "ok", source: a, target: b, kind: "traffic" });
+    expect(store.getSnapshot().edges.map((e) => e.id)).toEqual(["ok"]);
+    const unsub = store.subscribe(() => {});
+    edges.set("bad2", { id: "bad2", source: note, target: b, kind: "replication" });
+    expect(store.getSnapshot().edges.map((e) => e.id)).toEqual(["ok"]);
+    unsub();
+  });
+});

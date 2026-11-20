@@ -10,6 +10,40 @@ export function createBoardUndoManager(doc: Y.Doc): Y.UndoManager {
   return new Y.UndoManager([nodes, edges], {
     // Yjs mutates the set it is given (adds the manager itself); pass a copy.
     trackedOrigins: new Set(UNDO_TRACKED_ORIGINS),
-    captureTimeout: 500,
+    captureTimeout: CAPTURE_TIMEOUT_MS,
   });
+}
+
+export const CAPTURE_TIMEOUT_MS = 500;
+/** While a pointer gesture is in progress, nothing may close its undo step but the gesture's end. */
+const SUSPENDED_CAPTURE_TIMEOUT_MS = 24 * 60 * 60 * 1000;
+
+export type GestureController = {
+  /** Close the current undo step: call after every discrete gesture. */
+  endGesture(): void;
+  /** Start a drag/resize: closes the previous step and stops time-based splitting until the end. */
+  beginContinuousGesture(): void;
+  /** End a drag/resize: restores time-based capture and closes the step. */
+  endContinuousGesture(): void;
+};
+
+/**
+ * Undo-step boundaries for UI gestures. React Flow emits no changes while the
+ * pointer is still, so a drag that pauses longer than the capture timeout
+ * would otherwise split into several undo steps.
+ */
+export function createGestureController(undo: Y.UndoManager | null): GestureController {
+  return {
+    endGesture: () => undo?.stopCapturing(),
+    beginContinuousGesture() {
+      if (!undo) return;
+      undo.stopCapturing();
+      undo.captureTimeout = SUSPENDED_CAPTURE_TIMEOUT_MS;
+    },
+    endContinuousGesture() {
+      if (!undo) return;
+      undo.captureTimeout = CAPTURE_TIMEOUT_MS;
+      undo.stopCapturing();
+    },
+  };
 }
