@@ -32,7 +32,13 @@ export interface FlowStore {
   destroy(): void;
 }
 
-type NodeEphemeral = { selected?: boolean; measured?: { width?: number; height?: number }; dragging?: boolean };
+type NodeEphemeral = {
+  selected?: boolean;
+  measured?: { width?: number; height?: number };
+  dragging?: boolean;
+  /** Live NodeResizer preview; cleared when the resize ends (the doc then holds the size). */
+  resizing?: { width: number; height: number };
+};
 
 export function createFlowStore(doc: Y.Doc): FlowStore {
   const { nodes, edges } = getBoardMaps(doc);
@@ -88,6 +94,10 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
       if (eph.selected !== undefined) node.selected = eph.selected;
       if (eph.measured) node.measured = eph.measured;
       if (eph.dragging !== undefined) node.dragging = eph.dragging;
+      if (eph.resizing) {
+        node.width = eph.resizing.width;
+        node.height = eph.resizing.height;
+      }
     }
     return node;
   }
@@ -242,6 +252,11 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
               if (c.dragging !== undefined) setEph(c.id, { dragging: c.dragging });
               break;
             case "dimensions":
+              if (c.resizing && c.setAttributes && c.dimensions) {
+                setEph(c.id, { resizing: { width: c.dimensions.width, height: c.dimensions.height } });
+              } else if (c.resizing === false && nodeEph.get(c.id)?.resizing) {
+                setEph(c.id, { resizing: undefined });
+              }
               if (c.dimensions) {
                 const m = nodeEph.get(c.id)?.measured;
                 if (m?.width !== c.dimensions.width || m?.height !== c.dimensions.height) {

@@ -1,26 +1,370 @@
 @import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
 
+/* ---------- Design tokens (light) ---------- */
 :root {
+  color-scheme: light dark;
   --background: #ffffff;
-  --foreground: #171717;
+  --foreground: #18181b;
+  --muted: #71717a;
+  --subtle: #a1a1aa;
+  --surface: #ffffff;
+  --surface-2: #f4f4f5;
+  --border: #e4e4e7;
+  --border-strong: #d4d4d8;
+  --canvas: #f8f8f9;
+  --grid-dot: #d4d4d8;
+  --brand: #4f46e5;
+  --brand-soft: rgb(79 70 229 / 0.14);
+  --edge: #8e8e97;
+  --edge-strong: #71717a;
+  --danger: #dc2626;
+  --shadow-sm: 0 1px 2px rgb(24 24 27 / 0.06), 0 1px 1px rgb(24 24 27 / 0.03);
+  --shadow-md: 0 4px 12px -2px rgb(24 24 27 / 0.1), 0 2px 4px -2px rgb(24 24 27 / 0.06);
+  --note-bg: #fef3c7;
+  --note-border: #fcd34d;
+  --note-fg: #78350f;
+  --group-bg: rgb(113 113 122 / 0.05);
+  --group-border: #a1a1aa;
+}
+
+/* ---------- Design tokens (dark) ---------- */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0e0e10;
+    --foreground: #ececee;
+    --muted: #a1a1aa;
+    --subtle: #71717a;
+    --surface: #18181b;
+    --surface-2: #1f1f23;
+    --border: #2b2b30;
+    --border-strong: #3a3a40;
+    --canvas: #0b0b0d;
+    --grid-dot: #2e2e34;
+    --brand: #818cf8;
+    --brand-soft: rgb(129 140 248 / 0.2);
+    --edge: #6b6b74;
+    --edge-strong: #8b8b94;
+    --danger: #f87171;
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.5);
+    --shadow-md: 0 6px 16px -4px rgb(0 0 0 / 0.6), 0 2px 4px -2px rgb(0 0 0 / 0.4);
+    --note-bg: #3a3218;
+    --note-border: #6b5a1f;
+    --note-fg: #fde68a;
+    --group-bg: rgb(161 161 170 / 0.05);
+    --group-border: #52525b;
+  }
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --color-muted: var(--muted);
+  --color-subtle: var(--subtle);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-brand: var(--brand);
+  --color-brand-soft: var(--brand-soft);
+  --color-danger: var(--danger);
+  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, monospace;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+}
+
+/* Catalog accent per element: inline --accent-l / --accent-d (see visuals.ts). */
+.accent-scope {
+  --accent: var(--accent-l);
+}
+@media (prefers-color-scheme: dark) {
+  .accent-scope {
+    --accent: var(--accent-d);
+  }
+}
+
+/* ---------- React Flow theme ---------- */
+.react-flow {
+  --xy-background-color: var(--canvas);
+  --xy-background-pattern-color: var(--grid-dot);
+  --xy-edge-stroke: var(--edge);
+  --xy-edge-stroke-selected: var(--brand);
+  --xy-connectionline-stroke: var(--brand);
+  --xy-connectionline-stroke-width: 1.5;
+  --xy-handle-background-color: var(--surface);
+  --xy-handle-border-color: var(--edge-strong);
+  --xy-selection-background-color: var(--brand-soft);
+  --xy-selection-border: 1px solid var(--brand);
+  --xy-controls-button-background-color: var(--surface);
+  --xy-controls-button-background-color-hover: var(--surface-2);
+  --xy-controls-button-color: var(--muted);
+  --xy-controls-button-color-hover: var(--foreground);
+  --xy-controls-button-border-color: var(--border);
+  --xy-controls-box-shadow: var(--shadow-sm);
+  --xy-minimap-background-color: var(--surface);
+  --xy-minimap-mask-background-color: color-mix(in oklab, var(--canvas) 72%, transparent);
+  --xy-minimap-mask-stroke-color: var(--border-strong);
+  --xy-attribution-background-color: transparent;
+  --xy-resize-background-color: var(--brand);
+  font-family: var(--font-sans);
+}
+
+.react-flow__controls {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.react-flow__controls-button:last-child {
+  border-bottom: none;
+}
+.react-flow__minimap {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+.react-flow__attribution a {
+  color: var(--subtle);
+}
+
+/* Handles: quiet until the node is hovered/selected or a connection is in progress. */
+.react-flow__handle.wl-handle {
+  width: 9px;
+  height: 9px;
+  border-width: 1.5px;
+  opacity: 0;
+  transition: opacity 120ms ease, transform 120ms ease, border-color 120ms ease;
+}
+.react-flow__node:hover .wl-handle,
+.react-flow__node.selected .wl-handle,
+.react-flow.wl-connecting .wl-handle {
+  opacity: 1;
+}
+.react-flow__handle.wl-handle:hover,
+.react-flow__handle.wl-handle.connectingto {
+  border-color: var(--brand);
+  transform: translate(-50%, -50%) scale(1.25);
+}
+.react-flow__handle-top.wl-handle:hover,
+.react-flow__handle-top.wl-handle.connectingto {
+  transform: translate(-50%, 0) scale(1.25);
+}
+.react-flow__handle-bottom.wl-handle:hover,
+.react-flow__handle-bottom.wl-handle.connectingto {
+  transform: translate(-50%, 0) scale(1.25);
+}
+.react-flow__handle-left.wl-handle:hover,
+.react-flow__handle-left.wl-handle.connectingto,
+.react-flow__handle-right.wl-handle:hover,
+.react-flow__handle-right.wl-handle.connectingto {
+  transform: translate(0, -50%) scale(1.25);
+}
+
+/* Built-in "group" type styles are replaced by GroupNode. */
+.react-flow__node-group {
+  padding: 0;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  text-align: left;
+  color: inherit;
+}
+.react-flow__node-group.selectable:hover,
+.react-flow__node-group.selectable.selected,
+.react-flow__node-group.selectable:focus,
+.react-flow__node-group.selectable:focus-visible {
+  box-shadow: none;
+}
+.react-flow__node:focus-visible {
+  outline: none;
+}
+.react-flow__node:focus-visible > [data-testid="node"] {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}
+
+/* ---------- Nodes ---------- */
+.wl-node {
+  width: 216px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--foreground);
+  box-shadow: var(--shadow-sm);
+  transition: box-shadow 140ms ease, border-color 140ms ease;
+}
+.react-flow__node:hover .wl-node {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-md);
+}
+.wl-node[data-stacked="true"] {
+  box-shadow:
+    var(--shadow-sm),
+    4px 4px 0 -1px var(--surface),
+    4px 4px 0 0 var(--border),
+    8px 8px 0 -1px var(--surface),
+    8px 8px 0 0 var(--border);
+}
+.react-flow__node.selected .wl-node,
+.react-flow__node.selected .wl-node:hover {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 3px color-mix(in oklab, var(--accent) 22%, transparent),
+    var(--shadow-md);
+}
+.wl-chip {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 12%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--accent) 22%, transparent);
+}
+.wl-chip-sm {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+.wl-meter {
+  height: 3px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.wl-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+.wl-meter[data-over="true"] > span {
+  background: var(--danger);
+}
+
+.wl-note {
+  width: 200px;
+  min-height: 120px;
+  padding: 10px 12px 12px;
+  border-radius: 4px 4px 4px 14px;
+  background: var(--note-bg);
+  border: 1px solid var(--note-border);
+  color: var(--note-fg);
+  box-shadow: var(--shadow-sm);
+}
+.react-flow__node.selected .wl-note {
+  box-shadow:
+    0 0 0 3px color-mix(in oklab, var(--note-border) 55%, transparent),
+    var(--shadow-md);
+}
+
+.wl-group {
+  width: 100%;
+  height: 100%;
+  border-radius: 12px;
+  border: 1.5px dashed var(--group-border);
+  background: var(--group-bg);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.react-flow__node.selected .wl-group {
+  border-color: var(--brand);
+  border-style: solid;
+  background: color-mix(in oklab, var(--brand) 5%, transparent);
+}
+.wl-group-label {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 20px);
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.react-flow__resize-control.handle {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--surface);
+  border: 1.5px solid var(--brand);
+}
+.react-flow__resize-control.line {
+  border-color: transparent;
+}
+
+/* ---------- Edges ---------- */
+.react-flow__edge path.wl-edge-path {
+  stroke: var(--edge);
+  stroke-width: 1.5;
+  fill: none;
+}
+.react-flow__edge.selected path.wl-edge-path,
+.react-flow__edge:hover path.wl-edge-path {
+  stroke: var(--brand);
+}
+.react-flow__edge.selected path.wl-edge-path {
+  stroke-width: 2;
+}
+/* Traffic: dashes flow source → target. Overrides React Flow's `.animated` dashdraw. */
+.react-flow__edge path.wl-edge-path.wl-traffic,
+.react-flow__edge.animated path.wl-edge-path.wl-traffic {
+  stroke-dasharray: 6 4;
+  animation: wl-dash-flow 0.9s linear infinite;
+}
+/* Replication: static dotted line. */
+.react-flow__edge path.wl-edge-path.wl-replication {
+  stroke-dasharray: 1 5;
+  stroke-linecap: round;
+  stroke-width: 2;
+  animation: none;
+}
+.wl-marker {
+  fill: var(--edge);
+}
+.wl-marker-selected {
+  fill: var(--brand);
+}
+.wl-edge-label {
+  position: absolute;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  pointer-events: all;
+  white-space: nowrap;
+}
+
+@keyframes wl-dash-flow {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .react-flow__edge path.wl-edge-path.wl-traffic,
+  .react-flow__edge.animated path,
+  .react-flow__connection .animated {
+    animation: none;
+  }
+  .wl-node,
+  .wl-group,
+  .react-flow__handle.wl-handle {
+    transition: none;
+  }
 }

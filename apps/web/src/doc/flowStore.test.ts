@@ -218,4 +218,22 @@ describe("flowStore", () => {
     Y.applyUpdate(doc, Y.encodeStateAsUpdate(other), "remote");
     expect(listener).toHaveBeenCalled();
   });
+  it("live resize previews width/height ephemerally; resize end clears the override", () => {
+    const { doc, store } = setup();
+    const g = addNode(doc, { kind: "group", position: { x: 0, y: 0 } });
+    const sv = Y.encodeStateVector(doc);
+    store.onNodesChange([
+      { type: "dimensions", id: g, resizing: true, setAttributes: true, dimensions: { width: 400, height: 250 } },
+    ]);
+    let n = store.getSnapshot().nodes[0];
+    expect(n.width).toBe(400);
+    expect(n.height).toBe(250);
+    expect(Y.encodeStateVector(doc)).toEqual(sv); // nothing written to the doc
+    // Resize end: caller persists via resizeNode, then React Flow emits resizing:false.
+    getBoardMaps(doc).nodes.get(g)!.set("size", { w: 410, h: 260 });
+    store.onNodesChange([{ type: "dimensions", id: g, resizing: false, dimensions: { width: 410, height: 260 } }]);
+    n = store.getSnapshot().nodes[0];
+    expect(n.width).toBe(410);
+    expect(n.height).toBe(260);
+  });
 });
