@@ -1,0 +1,47 @@
+"use client";
+
+import { Trash2 } from "lucide-react";
+import type { FlowNode } from "../../doc/flowStore";
+import { removeNodes, updateNodeData } from "../../doc/nodes";
+import { GROUP_KIND, NOTE_KIND, type NodeDataField } from "../../domain/topology";
+import { getKindVisual } from "../canvas/visuals";
+import { useBoard } from "../editor/BoardContext";
+import { NumberField, TextField } from "./fields";
+
+export function NodeInspector({ node }: { node: FlowNode }) {
+  const { doc } = useBoard();
+  const { data, id } = node;
+  const visual = getKindVisual(data.kind);
+  const isComponent = data.kind !== NOTE_KIND && data.kind !== GROUP_KIND;
+
+  const save = (field: NodeDataField, value: unknown) => {
+    const r = updateNodeData(doc, id, field, value);
+    return r.ok ? null : r.error;
+  };
+
+  return (
+    <div className="flex flex-col gap-4 p-4">
+      <div>
+        <h2 className="text-sm font-semibold">{visual.name}</h2>
+        <p className="text-xs text-muted">Node properties</p>
+      </div>
+      <TextField label="Label" testId="inspector-label" value={data.label} onCommit={(v) => (v.trim() ? save("label", v.trim()) : "Label can't be empty")} />
+      {isComponent && (
+        <>
+          <NumberField label="Load (rps)" testId="inspector-rps" errorTestId="inspector-error-rps" value={data.rps} onCommit={(v) => save("rps", v)} />
+          <NumberField label="Capacity (rps)" testId="inspector-capacity" errorTestId="inspector-error-capacity" value={data.capacityRps} onCommit={(v) => save("capacityRps", v)} />
+          <NumberField label="Replicas" testId="inspector-replicas" errorTestId="inspector-error-replicas" value={data.replicas} onCommit={(v) => save("replicas", v)} />
+          <TextField multiline label="Notes" testId="inspector-notes" value={data.notes} onCommit={(v) => save("notes", v)} />
+        </>
+      )}
+      <button
+        type="button"
+        data-testid="inspector-delete"
+        onClick={() => removeNodes(doc, [id])}
+        className="mt-2 inline-flex items-center justify-center gap-2 rounded-md border border-border-strong px-3 py-1.5 text-[13px] font-medium text-danger hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-brand-soft focus-visible:outline-none"
+      >
+        <Trash2 size={14} aria-hidden /> Delete
+      </button>
+    </div>
+  );
+}

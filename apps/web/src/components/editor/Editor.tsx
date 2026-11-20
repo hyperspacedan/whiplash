@@ -3,6 +3,7 @@
 import { ReactFlowProvider } from "@xyflow/react";
 import type { ReactNode } from "react";
 import { Canvas } from "../canvas/Canvas";
+import { Inspector } from "../inspector/Inspector";
 import { Palette } from "../palette/Palette";
 
 function Logo() {
@@ -18,9 +19,9 @@ function Logo() {
 
 /**
  * App shell: top bar (with an actions slot), left palette, canvas, and an
- * optional right inspector slot. Must be rendered inside <BoardProvider>.
+ * right inspector. Must be rendered inside <BoardProvider>.
  */
-export function Editor({ topBarActions, inspector }: { topBarActions?: ReactNode; inspector?: ReactNode }) {
+export function Editor({ topBarActions }: { topBarActions?: ReactNode }) {
   return (
     <ReactFlowProvider>
       <div className="flex h-full min-h-0 flex-1 flex-col bg-background text-foreground">
@@ -40,15 +41,13 @@ export function Editor({ topBarActions, inspector }: { topBarActions?: ReactNode
           <main className="relative min-w-0 flex-1">
             <Canvas />
           </main>
-          {inspector ? (
-            <aside
-              data-testid="inspector"
-              aria-label="Inspector"
-              className="h-full w-72 flex-none overflow-y-auto border-l border-border bg-surface"
-            >
-              {inspector}
-            </aside>
-          ) : null}
+          <aside
+            data-testid="inspector"
+            aria-label="Inspector"
+            className="h-full w-72 flex-none overflow-y-auto border-l border-border bg-surface"
+          >
+            <Inspector />
+          </aside>
         </div>
       </div>
     </ReactFlowProvider>

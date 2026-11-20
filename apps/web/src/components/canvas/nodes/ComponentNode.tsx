@@ -4,9 +4,10 @@ import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { memo } from "react";
 import type { FlowNode } from "../../../doc/flowStore";
 import { ROLE_LABELS } from "../../../domain/roles";
+import { EditableLabel } from "./EditableLabel";
 import { accentStyle, formatRps, getKindVisual } from "../visuals";
 
-function ComponentNodeImpl({ data }: NodeProps<FlowNode>) {
+function ComponentNodeImpl({ id, data }: NodeProps<FlowNode>) {
   const visual = getKindVisual(data.kind);
   const Icon = visual.icon;
   const { rps, capacityRps, replicas } = data;
@@ -34,9 +35,7 @@ function ComponentNodeImpl({ data }: NodeProps<FlowNode>) {
           <Icon size={16} strokeWidth={2} />
         </span>
         <div className="min-w-0 flex-1">
-          <div data-testid="node-label" className="truncate text-[13px] font-medium leading-5">
-            {data.label}
-          </div>
+          <EditableLabel nodeId={id} value={data.label} className="truncate text-[13px] font-medium leading-5" />
           <div className="truncate text-[11px] leading-4 text-muted">{subtitle}</div>
         </div>
         {replicas > 1 && (

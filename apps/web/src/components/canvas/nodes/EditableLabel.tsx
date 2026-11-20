@@ -1,0 +1,58 @@
+"use client";
+
+import { useState, type KeyboardEvent } from "react";
+import { updateNodeData } from "../../../doc/nodes";
+import { useBoard } from "../../editor/BoardContext";
+
+/**
+ * Node label: double-click to edit in place. Enter/blur commits to the Y.Doc,
+ * Escape cancels. The only React state is the uncommitted draft (null = not editing).
+ */
+export function EditableLabel({ nodeId, value, className }: { nodeId: string; value: string; className?: string }) {
+  const { doc } = useBoard();
+  const [draft, setDraft] = useState<string | null>(null);
+
+  const commit = () => {
+    if (draft === null) return;
+    const next = draft.trim();
+    setDraft(null);
+    if (next && next !== value) updateNodeData(doc, nodeId, "label", next);
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    // Keep keys away from React Flow (Backspace/Delete would remove the node).
+    e.stopPropagation();
+    if (e.key === "Enter") commit();
+    else if (e.key === "Escape") setDraft(null);
+  };
+
+  if (draft !== null) {
+    return (
+      <input
+        data-testid="node-label-input"
+        aria-label="Node label"
+        autoFocus
+        onFocus={(e) => e.currentTarget.select()}
+        className="nodrag nopan w-full rounded border border-brand bg-surface px-1 text-[13px] leading-5 font-medium text-foreground outline-none"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={onKeyDown}
+        onBlur={commit}
+      />
+    );
+  }
+
+  return (
+    <div
+      data-testid="node-label"
+      title="Double-click to rename"
+      className={className}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        setDraft(value);
+      }}
+    >
+      {value}
+    </div>
+  );
+}

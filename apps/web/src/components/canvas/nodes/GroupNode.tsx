@@ -5,6 +5,7 @@ import { SquareDashed } from "lucide-react";
 import { memo, useCallback } from "react";
 import type { FlowNode } from "../../../doc/flowStore";
 import { resizeNode } from "../../../doc/nodes";
+import { EditableLabel } from "./EditableLabel";
 import { useBoard } from "../../editor/BoardContext";
 
 export const GROUP_MIN_SIZE = { w: 160, h: 100 };
@@ -35,9 +36,7 @@ function GroupNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
       <div data-testid="node" data-kind="group" className="wl-group">
         <div className="wl-group-label">
           <SquareDashed size={12} strokeWidth={2.25} aria-hidden className="flex-none" />
-          <span data-testid="node-label" className="truncate">
-            {data.label}
-          </span>
+          <EditableLabel nodeId={id} value={data.label} className="truncate" />
         </div>
       </div>
     </>
