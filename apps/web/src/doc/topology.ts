@@ -1,0 +1,74 @@
+import type * as Y from "yjs";
+import { getCatalogEntry } from "../domain/catalog";
+import type { Topology, TopologyEdge, TopologyNode } from "../domain/topology";
+import { getBoardMaps, type Size, type XY } from "./board";
+import { IMPORT_ORIGIN } from "./origins";
+import { createNodeMap } from "./nodes";
+
+const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+export function docToTopology(doc: Y.Doc): Topology {
+  const { nodes, edges } = getBoardMaps(doc);
+  const outNodes: TopologyNode[] = [];
+  nodes.forEach((node, id) => {
+    const kind = node.get("kind") as string;
+    const data = (node.get("data") as Y.Map<unknown>).toJSON();
+    const size = (node.get("size") as Size | null) ?? null;
+    const position = node.get("position") as XY;
+    const out: TopologyNode = {
+      id,
+      kind,
+      role: getCatalogEntry(kind)?.role ?? null,
+      label: data.label as string,
+      position: { x: position.x, y: position.y },
+      parentId: (node.get("parentId") as string | null) ?? null,
+      rps: (data.rps as number | null) ?? null,
+      capacityRps: (data.capacityRps as number | null) ?? null,
+      replicas: (data.replicas as number | undefined) ?? 1,
+      notes: (data.notes as string | undefined) ?? "",
+      size: size ? { w: size.w, h: size.h } : null,
+    };
+    if (typeof data.text === "string") out.text = data.text;
+    outNodes.push(out);
+  });
+  const outEdges: TopologyEdge[] = [];
+  edges.forEach((e) => {
+    const edge: TopologyEdge = { id: e.id, source: e.source, target: e.target, kind: e.kind };
+    if (e.label !== undefined) edge.label = e.label;
+    outEdges.push(edge);
+  });
+  return { version: 1, nodes: outNodes.sort(byId), edges: outEdges.sort(byId) };
+}
+
+/** Replace the whole board with an already-validated topology, in one transaction. */
+export function loadTopology(doc: Y.Doc, topology: Topology): void {
+  const { nodes, edges } = getBoardMaps(doc);
+  doc.transact(() => {
+    for (const id of [...nodes.keys()]) nodes.delete(id);
+    for (const id of [...edges.keys()]) edges.delete(id);
+    for (const n of topology.nodes) {
+      const data: Record<string, unknown> = {
+        label: n.label,
+        rps: n.rps,
+        capacityRps: n.capacityRps,
+        replicas: n.replicas,
+        notes: n.notes,
+      };
+      if (n.text !== undefined) data.text = n.text;
+      nodes.set(
+        n.id,
+        createNodeMap({
+          kind: n.kind,
+          position: n.position,
+          parentId: n.parentId,
+          size: n.size ?? null,
+          data,
+        }),
+      );
+    }
+    for (const e of topology.edges) {
+      const rec = { id: e.id, source: e.source, target: e.target, kind: e.kind };
+      edges.set(e.id, e.label !== undefined ? { ...rec, label: e.label } : rec);
+    }
+  }, IMPORT_ORIGIN);
+}
