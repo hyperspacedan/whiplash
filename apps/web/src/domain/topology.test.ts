@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import { parseTopology } from "./topology";
+
+const node = (over: Record<string, unknown> = {}) => ({
+  id: "n1",
+  kind: "postgres",
+  role: "database",
+  label: "orders-db",
+  position: { x: 0, y: 0 },
+  parentId: null,
+  rps: 800,
+  capacityRps: 1000,
+  replicas: 1,
+  notes: "",
+  ...over,
+});
+const topo = (over: Record<string, unknown> = {}) => ({
+  version: 1,
+  nodes: [node(), node({ id: "n2", kind: "apiGateway", role: "gateway", label: "gw" })],
+  edges: [{ id: "e1", source: "n2", target: "n1", kind: "traffic" }],
+  ...over,
+});
+
+describe("parseTopology", () => {
+  it("parses the spec example", () => {
+    expect(parseTopology(topo()).ok).toBe(true);
+  });
+  it("accepts note and group kinds with null role", () => {
+    const r = parseTopology(
+      topo({
+        nodes: [
+          node({ id: "a", kind: "note", role: null, text: "hi" }),
+          node({ id: "g", kind: "group", role: null, size: { w: 300, h: 200 } }),
+        ],
+        edges: [],
+      }),
+    );
+    expect(r.ok).toBe(true);
+  });
+  it("rejects version 2", () => {
+    expect(parseTopology(topo({ version: 2 })).ok).toBe(false);
+  });
+  it("rejects duplicate node ids", () => {
+    expect(parseTopology(topo({ nodes: [node(), node()], edges: [] })).ok).toBe(false);
+  });
+  it("rejects dangling edges with a path-prefixed error", () => {
+    const r = parseTopology(
+      topo({ edges: [{ id: "e1", source: "n1", target: "n9", kind: "traffic" }] }),
+    );
+    expect(r).toEqual({ ok: false, error: "edges.0.target: references missing node 'n9'" });
+    const s = parseTopology(
+      topo({ edges: [{ id: "e1", source: "n9", target: "n1", kind: "traffic" }] }),
+    );
+    expect(s.ok).toBe(false);
+  });
+  it("rejects unknown kind", () => {
+    expect(parseTopology(topo({ nodes: [node({ kind: "bogus" })], edges: [] })).ok).toBe(false);
+  });
+  it("rejects a role that does not match the catalog", () => {
+    expect(parseTopology(topo({ nodes: [node({ role: "cache" })], edges: [] })).ok).toBe(false);
+  });
+  it("rejects bad replicas and rps", () => {
+    for (const over of [{ replicas: 0 }, { replicas: 1.5 }, { rps: -1 }]) {
+      expect(parseTopology(topo({ nodes: [node(over)], edges: [] })).ok).toBe(false);
+    }
+  });
+  it("accepts rps null", () => {
+    expect(parseTopology(topo({ nodes: [node({ rps: null })], edges: [] })).ok).toBe(true);
+  });
+  it("rejects non-object input with an error", () => {
+    for (const bad of ["{", null, 3]) {
+      const r = parseTopology(bad);
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.error.length).toBeGreaterThan(0);
+    }
+  });
+});
