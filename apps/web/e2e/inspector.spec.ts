@@ -71,9 +71,38 @@ test("rejects invalid number", async ({ page }) => {
   await expect(svc(page).getByTestId("node-replicas")).toHaveText("×3");
   await page.getByTestId("inspector-replicas").fill("0");
   await page.getByTestId("inspector-replicas").press("Enter");
-  await expect(page.getByTestId("inspector-error-replicas")).toBeVisible();
+  const msg = "Replicas must be a whole number, 1 or more";
+  await expect(page.getByTestId("inspector-error-replicas")).toHaveText(msg);
   await expect(svc(page).getByTestId("node-replicas")).toHaveText("×3");
   await expect(page.getByTestId("inspector-replicas")).toHaveValue("3");
+  for (const bad of ["1.5", "", "1e3", "0x10", "-"]) {
+    await page.getByTestId("inspector-replicas").fill("2");
+    await page.getByTestId("inspector-replicas").fill(bad);
+    await page.getByTestId("inspector-replicas").press("Enter");
+    await expect(page.getByTestId("inspector-error-replicas")).toHaveText(msg);
+    await expect(page.getByTestId("inspector-replicas")).toHaveValue("3");
+  }
+  await page.getByTestId("inspector-rps").fill("1e3");
+  await page.getByTestId("inspector-rps").press("Enter");
+  await expect(page.getByTestId("inspector-error-rps")).toHaveText("Enter a number of 0 or more, or leave blank");
+});
+
+test("note inspector edits text; empty hints", async ({ page }) => {
+  await expect(page.getByTestId("inspector-empty")).toHaveText("Select a component or connection to inspect");
+  const c = await centre(page.locator(".react-flow"));
+  await dragToCanvas(page, "note", c);
+  const note = page.locator("[data-testid=node][data-kind=note]");
+  await note.click();
+  await expect(page.getByTestId("inspector-label")).toHaveCount(0);
+  await page.getByTestId("inspector-text").fill("remember the cache");
+  await page.getByTestId("inspector-text").blur();
+  await expect(note).toContainText("remember the cache");
+  await dragToCanvas(page, "group", { x: c.x - 250, y: c.y - 150 });
+  await page.locator("[data-testid=node][data-kind=group]").getByTestId("node-label").click();
+  await page.keyboard.down("Control");
+  await note.click();
+  await page.keyboard.up("Control");
+  await expect(page.getByTestId("inspector-empty")).toHaveText("Select a single item to inspect");
 });
 
 test("inspector edits the label and deletes the node", async ({ page }) => {

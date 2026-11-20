@@ -14,9 +14,10 @@ export function Inspector() {
 
   if (selNodes.length === 1 && selEdges.length === 0) return <NodeInspector key={selNodes[0].id} node={selNodes[0]} />;
   if (selEdges.length === 1 && selNodes.length === 0) return <EdgeInspector key={selEdges[0].id} edge={selEdges[0]} />;
+  const many = selNodes.length + selEdges.length > 1;
   return (
     <p data-testid="inspector-empty" className="p-4 text-[13px] text-muted">
-      Select a component to inspect
+      {many ? "Select a single item to inspect" : "Select a component or connection to inspect"}
     </p>
   );
 }

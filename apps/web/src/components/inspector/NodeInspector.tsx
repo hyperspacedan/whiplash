@@ -8,6 +8,8 @@ import { getKindVisual } from "../canvas/visuals";
 import { useBoard } from "../editor/BoardContext";
 import { NumberField, TextField } from "./fields";
 
+const RPS_MSG = "Enter a number of 0 or more, or leave blank";
+
 export function NodeInspector({ node }: { node: FlowNode }) {
   const { doc } = useBoard();
   const { data, id } = node;
@@ -25,12 +27,16 @@ export function NodeInspector({ node }: { node: FlowNode }) {
         <h2 className="text-sm font-semibold">{visual.name}</h2>
         <p className="text-xs text-muted">Node properties</p>
       </div>
-      <TextField label="Label" testId="inspector-label" value={data.label} onCommit={(v) => (v.trim() ? save("label", v.trim()) : "Label can't be empty")} />
+      {data.kind === NOTE_KIND ? (
+        <TextField multiline label="Text" testId="inspector-text" value={data.text ?? ""} onCommit={(v) => save("text", v)} />
+      ) : (
+        <TextField label="Label" testId="inspector-label" value={data.label} onCommit={(v) => (v.trim() ? save("label", v.trim()) : "Label can't be empty")} />
+      )}
       {isComponent && (
         <>
-          <NumberField label="Load (rps)" testId="inspector-rps" errorTestId="inspector-error-rps" value={data.rps} onCommit={(v) => save("rps", v)} />
-          <NumberField label="Capacity (rps)" testId="inspector-capacity" errorTestId="inspector-error-capacity" value={data.capacityRps} onCommit={(v) => save("capacityRps", v)} />
-          <NumberField label="Replicas" testId="inspector-replicas" errorTestId="inspector-error-replicas" value={data.replicas} onCommit={(v) => save("replicas", v)} />
+          <NumberField label="Load (rps)" testId="inspector-rps" errorTestId="inspector-error-rps" invalidMessage={RPS_MSG} value={data.rps} onCommit={(v) => save("rps", v)} />
+          <NumberField label="Capacity (rps)" testId="inspector-capacity" errorTestId="inspector-error-capacity" invalidMessage={RPS_MSG} value={data.capacityRps} onCommit={(v) => save("capacityRps", v)} />
+          <NumberField label="Replicas" testId="inspector-replicas" errorTestId="inspector-error-replicas" invalidMessage="Replicas must be a whole number, 1 or more" value={data.replicas} onCommit={(v) => save("replicas", v)} />
           <TextField multiline label="Notes" testId="inspector-notes" value={data.notes} onCommit={(v) => save("notes", v)} />
         </>
       )}
