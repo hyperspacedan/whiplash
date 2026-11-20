@@ -71,7 +71,47 @@ describe("parseTopology", () => {
     for (const bad of ["{", null, 3]) {
       const r = parseTopology(bad);
       expect(r.ok).toBe(false);
-      if (!r.ok) expect(r.error.length).toBeGreaterThan(0);
+      if (!r.ok) expect(r.error.startsWith("(root)")).toBe(true);
     }
+  });
+  const group = (over: Record<string, unknown> = {}) =>
+    node({ id: "g", kind: "group", role: null, ...over });
+  const errOf = (nodes: unknown[]) => {
+    const r = parseTopology(topo({ nodes, edges: [] }));
+    return r.ok ? null : r.error;
+  };
+  it("accepts a child of a group", () => {
+    expect(parseTopology(topo({ nodes: [group(), node({ parentId: "g" })], edges: [] })).ok).toBe(
+      true,
+    );
+  });
+  it("rejects a missing parent", () => {
+    expect(errOf([node({ parentId: "zz" })])).toMatch(/^nodes\.0\.parentId: /);
+  });
+  it("rejects a non-group parent", () => {
+    expect(errOf([node({ id: "p" }), node({ id: "c", parentId: "p" })])).toMatch(
+      /^nodes\.1\.parentId: /,
+    );
+  });
+  it("rejects self parent", () => {
+    expect(errOf([group({ parentId: "g" })])).toMatch(/^nodes\.0\.parentId: /);
+  });
+  it("rejects nested groups", () => {
+    expect(errOf([group(), group({ id: "g2", parentId: "g" })])).toMatch(/^nodes\.1\.parentId: /);
+  });
+  it("rejects duplicate edge ids", () => {
+    const e = { id: "e1", source: "n2", target: "n1", kind: "traffic" };
+    const r = parseTopology(topo({ edges: [e, e] }));
+    expect(r.ok ? null : r.error).toMatch(/^edges\.1\.id: /);
+  });
+  it("rejects note/group with non-null role", () => {
+    expect(errOf([node({ kind: "note", role: "other" })])).toMatch(/^nodes\.0\.role: /);
+    expect(errOf([group({ role: "other" })])).toMatch(/^nodes\.0\.role: /);
+  });
+  it("defaults omitted replicas to 1", () => {
+    const { replicas: _r, ...n } = node();
+    void _r;
+    const r = parseTopology(topo({ nodes: [n], edges: [] }));
+    expect(r.ok && r.topology.nodes[0].replicas).toBe(1);
   });
 });

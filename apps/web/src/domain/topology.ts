@@ -2,6 +2,9 @@ import { z } from "zod";
 import { getCatalogEntry } from "./catalog";
 import { ROLES } from "./roles";
 
+export const NOTE_KIND = "note";
+export const GROUP_KIND = "group";
+
 export const EDGE_KINDS = ["traffic", "replication"] as const;
 export type EdgeKind = (typeof EDGE_KINDS)[number];
 
@@ -48,7 +51,7 @@ export const TopologySchema = z
         ctx.addIssue({ code: "custom", path: ["nodes", i, "id"], message: `duplicate node id '${n.id}'` });
       }
       ids.add(n.id);
-      if (n.kind === "note" || n.kind === "group") {
+      if (n.kind === NOTE_KIND || n.kind === GROUP_KIND) {
         if (n.role !== null) {
           ctx.addIssue({ code: "custom", path: ["nodes", i, "role"], message: `role must be null for kind '${n.kind}'` });
         }
@@ -65,7 +68,26 @@ export const TopologySchema = z
         });
       }
     });
+    const kindById = new Map(t.nodes.map((n) => [n.id, n.kind]));
+    t.nodes.forEach((n, i) => {
+      if (n.parentId === null) return;
+      const path = ["nodes", i, "parentId"];
+      if (n.kind === GROUP_KIND) {
+        ctx.addIssue({ code: "custom", path, message: "groups cannot be nested" });
+      } else if (n.parentId === n.id) {
+        ctx.addIssue({ code: "custom", path, message: "node cannot be its own parent" });
+      } else if (!kindById.has(n.parentId)) {
+        ctx.addIssue({ code: "custom", path, message: `references missing node '${n.parentId}'` });
+      } else if (kindById.get(n.parentId) !== GROUP_KIND) {
+        ctx.addIssue({ code: "custom", path, message: `parent '${n.parentId}' is not a group` });
+      }
+    });
+    const edgeIds = new Set<string>();
     t.edges.forEach((e, i) => {
+      if (edgeIds.has(e.id)) {
+        ctx.addIssue({ code: "custom", path: ["edges", i, "id"], message: `duplicate edge id '${e.id}'` });
+      }
+      edgeIds.add(e.id);
       for (const end of ["source", "target"] as const) {
         if (!ids.has(e[end])) {
           ctx.addIssue({ code: "custom", path: ["edges", i, end], message: `references missing node '${e[end]}'` });
