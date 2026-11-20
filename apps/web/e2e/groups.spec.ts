@@ -65,7 +65,27 @@ test("note text is edited by double-click", async ({ page }) => {
   await note.dblclick();
   const area = page.getByTestId("note-text-input");
   await area.fill("Assume 10k RPS peak");
-  await page.mouse.click(c.x + 400, c.y + 250);
+  await page.locator(".react-flow__pane").click({ position: { x: 20, y: 20 } });
   await expect(note).toContainText("Assume 10k RPS peak");
   await expect(area).toHaveCount(0);
+});
+
+test("Escape cancels a note edit and Ctrl+Enter commits", async ({ page }) => {
+  const c = await centre(page.locator(".react-flow"));
+  await dragToCanvas(page, "note", c);
+  const note = page.locator("[data-testid=node][data-kind=note]");
+  const area = page.getByTestId("note-text-input");
+  await note.dblclick();
+  await area.fill("Original");
+  await area.press("Control+Enter");
+  await expect(area).toHaveCount(0);
+  await expect(note).toContainText("Original");
+
+  await note.dblclick();
+  await area.pressSequentially(" extra");
+  await area.press("Escape");
+  await expect(area).toHaveCount(0);
+  await page.locator(".react-flow__pane").click({ position: { x: 20, y: 20 } });
+  await expect(note).toContainText("Original");
+  await expect(note).not.toContainText("extra");
 });

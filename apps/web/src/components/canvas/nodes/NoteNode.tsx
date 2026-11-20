@@ -2,7 +2,7 @@
 
 import type { NodeProps } from "@xyflow/react";
 import { StickyNote } from "lucide-react";
-import { memo, useState, type KeyboardEvent } from "react";
+import { memo, useRef, useState, type KeyboardEvent } from "react";
 import type { FlowNode } from "../../../doc/flowStore";
 import { updateNodeData } from "../../../doc/nodes";
 import { useBoard } from "../../editor/BoardContext";
@@ -17,8 +17,12 @@ function NoteNodeImpl({ id, data }: NodeProps<FlowNode>) {
   const [draft, setDraft] = useState<string | null>(null);
   const text = data.text ?? "";
 
+  // Each edit session settles once: Escape/commit set it so a blur fired by unmounting can't re-commit.
+  const settledRef = useRef(true);
+
   const commit = () => {
-    if (draft === null) return;
+    if (draft === null || settledRef.current) return;
+    settledRef.current = true;
     setDraft(null);
     if (draft !== text) updateNodeData(doc, id, "text", draft);
   };
@@ -27,7 +31,10 @@ function NoteNodeImpl({ id, data }: NodeProps<FlowNode>) {
     // Keep keys away from React Flow (Backspace/Delete would remove the node).
     e.stopPropagation();
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) commit();
-    else if (e.key === "Escape") setDraft(null);
+    else if (e.key === "Escape") {
+      settledRef.current = true;
+      setDraft(null);
+    }
   };
 
   return (
@@ -37,7 +44,10 @@ function NoteNodeImpl({ id, data }: NodeProps<FlowNode>) {
       className="wl-note"
       onDoubleClick={(e) => {
         e.stopPropagation();
-        if (draft === null) setDraft(text);
+        if (draft === null) {
+          settledRef.current = false;
+          setDraft(text);
+        }
       }}
     >
       <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide opacity-75">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import { updateNodeData } from "../../../doc/nodes";
 import { useBoard } from "../../editor/BoardContext";
 
@@ -12,8 +12,12 @@ export function EditableLabel({ nodeId, value, className }: { nodeId: string; va
   const { doc } = useBoard();
   const [draft, setDraft] = useState<string | null>(null);
 
+  // Each edit session settles once, so a blur fired by unmounting never re-commits after Escape.
+  const settledRef = useRef(true);
+
   const commit = () => {
-    if (draft === null) return;
+    if (draft === null || settledRef.current) return;
+    settledRef.current = true;
     const next = draft.trim();
     setDraft(null);
     if (next && next !== value) updateNodeData(doc, nodeId, "label", next);
@@ -23,7 +27,10 @@ export function EditableLabel({ nodeId, value, className }: { nodeId: string; va
     // Keep keys away from React Flow (Backspace/Delete would remove the node).
     e.stopPropagation();
     if (e.key === "Enter") commit();
-    else if (e.key === "Escape") setDraft(null);
+    else if (e.key === "Escape") {
+      settledRef.current = true;
+      setDraft(null);
+    }
   };
 
   if (draft !== null) {
@@ -49,6 +56,7 @@ export function EditableLabel({ nodeId, value, className }: { nodeId: string; va
       className={className}
       onDoubleClick={(e) => {
         e.stopPropagation();
+        settledRef.current = false;
         setDraft(value);
       }}
     >

@@ -70,8 +70,8 @@ export function Canvas() {
         if (!internal) continue;
         const abs = internal.internals.positionAbsolute;
         const centre = {
-          x: abs.x + (internal.measured.width ?? 0) / 2,
-          y: abs.y + (internal.measured.height ?? 0) / 2,
+          x: abs.x + (internal.measured.width ?? internal.width ?? 0) / 2,
+          y: abs.y + (internal.measured.height ?? internal.height ?? 0) / 2,
         };
         const hit = findGroupAt(groupIds, getInternalNode, centre, d.id);
         if ((hit?.id ?? null) === (current.parentId ?? null)) continue;
