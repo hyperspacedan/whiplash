@@ -5,6 +5,15 @@ import { GROUP_KIND, NOTE_KIND, NodeDataSchema, type NodeDataField } from "../do
 import { getBoardMaps, type Size, type XY } from "./board";
 import { LOCAL_ORIGIN } from "./origins";
 
+const finiteXY = (p: XY) => Number.isFinite(p.x) && Number.isFinite(p.y);
+const finiteSize = (s: Size) => Number.isFinite(s.w) && Number.isFinite(s.h);
+
+function validParent(nodes: Y.Map<Y.Map<unknown>>, childKind: string, childId: string | null, parentId: string): boolean {
+  if (childKind === GROUP_KIND || parentId === childId) return false;
+  const parent = nodes.get(parentId);
+  return !!parent && parent.get("kind") === GROUP_KIND;
+}
+
 export const DEFAULT_GROUP_SIZE: Size = { w: 320, h: 200 };
 
 /** Build a node Y.Map (not yet integrated into a doc). */
@@ -46,8 +55,13 @@ export function addNode(
     if (!entry) throw new Error(`Unknown node kind '${kind}'`);
     defaultLabel = entry.name;
   }
-  const id = nanoid();
+  if (!finiteXY(input.position)) throw new Error("addNode: position must be finite");
+  if (input.size && !finiteSize(input.size)) throw new Error("addNode: size must be finite");
   const { nodes } = getBoardMaps(doc);
+  if (input.parentId != null && !validParent(nodes, kind, null, input.parentId)) {
+    throw new Error(`addNode: invalid parent '${input.parentId}'`);
+  }
+  const id = nanoid();
   doc.transact(() => {
     nodes.set(
       id,
@@ -72,7 +86,7 @@ export function addNode(
 
 export function moveNode(doc: Y.Doc, id: string, position: XY, origin: unknown = LOCAL_ORIGIN): void {
   const node = getBoardMaps(doc).nodes.get(id);
-  if (!node) return;
+  if (!node || !finiteXY(position)) return;
   doc.transact(() => node.set("position", { x: position.x, y: position.y }), origin);
 }
 
@@ -85,6 +99,9 @@ export function updateNodeData(
 ): { ok: true } | { ok: false; error: string } {
   const node = getBoardMaps(doc).nodes.get(id);
   if (!node) return { ok: false, error: `node '${id}' not found` };
+  if (!Object.hasOwn(NodeDataSchema.shape, field)) return { ok: false, error: `unknown field '${String(field)}'` };
+  if (value === undefined) return { ok: false, error: "value is required" };
+  if (field === "text" && node.get("kind") !== NOTE_KIND) return { ok: false, error: "text is only valid on notes" };
   const r = NodeDataSchema.shape[field].safeParse(value);
   if (!r.success) return { ok: false, error: r.error.issues[0]?.message ?? "invalid value" };
   const data = node.get("data") as Y.Map<unknown>;
@@ -101,11 +118,8 @@ export function setNodeParent(
 ): boolean {
   const { nodes } = getBoardMaps(doc);
   const node = nodes.get(id);
-  if (!node || node.get("kind") === GROUP_KIND) return false;
-  if (parentId !== null) {
-    const parent = nodes.get(parentId);
-    if (!parent || parentId === id || parent.get("kind") !== GROUP_KIND) return false;
-  }
+  if (!node || node.get("kind") === GROUP_KIND || !finiteXY(position)) return false;
+  if (parentId !== null && !validParent(nodes, node.get("kind") as string, id, parentId)) return false;
   doc.transact(() => {
     node.set("parentId", parentId);
     node.set("position", { x: position.x, y: position.y });
@@ -115,7 +129,7 @@ export function setNodeParent(
 
 export function resizeNode(doc: Y.Doc, id: string, size: Size, origin: unknown = LOCAL_ORIGIN): void {
   const node = getBoardMaps(doc).nodes.get(id);
-  if (!node) return;
+  if (!node || !finiteSize(size)) return;
   doc.transact(() => node.set("size", { w: size.w, h: size.h }), origin);
 }
 

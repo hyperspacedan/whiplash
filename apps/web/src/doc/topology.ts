@@ -1,15 +1,27 @@
 import type * as Y from "yjs";
 import { getCatalogEntry } from "../domain/catalog";
-import type { Topology, TopologyEdge, TopologyNode } from "../domain/topology";
+import { GROUP_KIND, type Topology, TopologyEdge, TopologyNode } from "../domain/topology";
 import { getBoardMaps, type Size, type XY } from "./board";
 import { IMPORT_ORIGIN } from "./origins";
 import { createNodeMap } from "./nodes";
 
 const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
+function validParentId(
+  parentId: string | null,
+  kind: string,
+  id: string,
+  isGroup: (id: string) => boolean,
+): string | null {
+  if (parentId === null || kind === GROUP_KIND || parentId === id || !isGroup(parentId)) return null;
+  return parentId;
+}
+
 export function docToTopology(doc: Y.Doc): Topology {
   const { nodes, edges } = getBoardMaps(doc);
   const outNodes: TopologyNode[] = [];
+  // Concurrent peer edits can leave dangling refs; export only a valid view.
+  const isGroup = (id: string) => nodes.get(id)?.get("kind") === GROUP_KIND;
   nodes.forEach((node, id) => {
     const kind = node.get("kind") as string;
     const data = (node.get("data") as Y.Map<unknown>).toJSON();
@@ -21,7 +33,7 @@ export function docToTopology(doc: Y.Doc): Topology {
       role: getCatalogEntry(kind)?.role ?? null,
       label: data.label as string,
       position: { x: position.x, y: position.y },
-      parentId: (node.get("parentId") as string | null) ?? null,
+      parentId: validParentId(node.get("parentId") as string | null, kind, id, isGroup),
       rps: (data.rps as number | null) ?? null,
       capacityRps: (data.capacityRps as number | null) ?? null,
       replicas: (data.replicas as number | undefined) ?? 1,
@@ -33,6 +45,7 @@ export function docToTopology(doc: Y.Doc): Topology {
   });
   const outEdges: TopologyEdge[] = [];
   edges.forEach((e) => {
+    if (!nodes.has(e.source) || !nodes.has(e.target)) return;
     const edge: TopologyEdge = { id: e.id, source: e.source, target: e.target, kind: e.kind };
     if (e.label !== undefined) edge.label = e.label;
     outEdges.push(edge);
