@@ -373,6 +373,8 @@ prompt → structured output → Zod validation → map to `CritiqueIssue`s.
 - A `mock` provider (env `CRITIC_PROVIDER=mock`) returns canned valid output so tests and CI need no key.
 
 ### 5.9 Multiplayer
+> **Superseded in part:** the server is our own small sync/awareness server on `y-protocols` + `yjs@13`, not `@y/websocket-server` (which pulls a `yjs@14` prerelease). See DECISIONS.md, "2026-11-20 — Own y-protocols WebSocket server instead of y-websocket's".
+
 - Client: `WebsocketProvider` from `y-websocket`, room name = `roomId`, URL from `NEXT_PUBLIC_WS_URL`
   (default `ws://localhost:1234`).
 - Server: `ws` `WebSocketServer` + `setupWSConnection` from `@y/websocket-server/utils`, doc name
