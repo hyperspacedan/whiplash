@@ -18,11 +18,14 @@ export const GROUP_MIN_SIZE = { w: 160, h: 100 };
  * and committed to the doc once, on resize end.
  */
 function GroupNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
-  const { doc } = useBoard();
+  const { doc, endGesture } = useBoard();
 
   const onResizeEnd = useCallback<OnResizeEnd>(
-    (_event, p) => resizeNode(doc, id, { w: Math.round(p.width), h: Math.round(p.height) }),
-    [doc, id],
+    (_event, p) => {
+      resizeNode(doc, id, { w: Math.round(p.width), h: Math.round(p.height) });
+      endGesture();
+    },
+    [doc, id, endGesture],
   );
 
   return (

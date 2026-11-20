@@ -13,7 +13,7 @@ import { useBoard } from "../../editor/BoardContext";
  * The only React state is the uncommitted draft (null = not editing).
  */
 function NoteNodeImpl({ id, data }: NodeProps<FlowNode>) {
-  const { doc } = useBoard();
+  const { doc, endGesture } = useBoard();
   const [draft, setDraft] = useState<string | null>(null);
   const text = data.text ?? "";
 
@@ -24,7 +24,11 @@ function NoteNodeImpl({ id, data }: NodeProps<FlowNode>) {
     if (draft === null || settledRef.current) return;
     settledRef.current = true;
     setDraft(null);
-    if (draft !== text) updateNodeData(doc, id, "text", draft);
+    if (draft !== text) {
+      endGesture();
+      updateNodeData(doc, id, "text", draft);
+      endGesture();
+    }
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {

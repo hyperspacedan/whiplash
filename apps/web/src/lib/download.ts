@@ -10,5 +10,5 @@ export function downloadJson(filename: string, data: unknown): void {
   a.click();
   a.remove();
   // Defer so the browser has started the download before the URL goes away.
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

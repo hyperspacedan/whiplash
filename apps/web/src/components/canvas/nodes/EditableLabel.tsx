@@ -9,7 +9,7 @@ import { useBoard } from "../../editor/BoardContext";
  * Escape cancels. The only React state is the uncommitted draft (null = not editing).
  */
 export function EditableLabel({ nodeId, value, className }: { nodeId: string; value: string; className?: string }) {
-  const { doc } = useBoard();
+  const { doc, endGesture } = useBoard();
   const [draft, setDraft] = useState<string | null>(null);
 
   // Each edit session settles once, so a blur fired by unmounting never re-commits after Escape.
@@ -20,7 +20,11 @@ export function EditableLabel({ nodeId, value, className }: { nodeId: string; va
     settledRef.current = true;
     const next = draft.trim();
     setDraft(null);
-    if (next && next !== value) updateNodeData(doc, nodeId, "label", next);
+    if (next && next !== value) {
+      endGesture(); // close any prior step so this commit stands alone
+      updateNodeData(doc, nodeId, "label", next);
+      endGesture();
+    }
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {

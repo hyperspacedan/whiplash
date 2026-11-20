@@ -44,7 +44,7 @@ function minimapColor(node: FlowNode): string {
  * routed into the store, which writes the doc (or its ephemeral layer).
  */
 export function Canvas() {
-  const { doc, store } = useBoard();
+  const { doc, store, endGesture } = useBoard();
   const { getInternalNode } = useReactFlow();
   const { nodes, edges } = useFlowStore(store);
   // Per-user UI state only: reveals all handles while dragging a connection.
@@ -77,8 +77,32 @@ export function Canvas() {
         if ((hit?.id ?? null) === (current.parentId ?? null)) continue;
         setNodeParent(doc, d.id, hit?.id ?? null, hit ? { x: abs.x - hit.origin.x, y: abs.y - hit.origin.y } : abs);
       }
+      endGesture(); // after any re-parent, so the whole drag is one step
     },
-    [doc, store, getInternalNode],
+    [doc, store, getInternalNode, endGesture],
+  );
+  // Deletions (Delete/Backspace) and connections are discrete gestures.
+  const onNodesChange = useCallback<typeof store.onNodesChange>(
+    (changes) => {
+      store.onNodesChange(changes);
+      if (changes.some((c) => c.type === "remove")) endGesture();
+    },
+    [store, endGesture],
+  );
+  const onEdgesChange = useCallback<typeof store.onEdgesChange>(
+    (changes) => {
+      store.onEdgesChange(changes);
+      if (changes.some((c) => c.type === "remove")) endGesture();
+    },
+    [store, endGesture],
+  );
+  const onConnect = useCallback<typeof store.onConnect>(
+    (c) => {
+      endGesture();
+      store.onConnect(c);
+      endGesture();
+    },
+    [store, endGesture],
   );
   const onConnectStart = useCallback(() => setConnecting(true), []);
   const onConnectEnd = useCallback(() => setConnecting(false), []);
@@ -90,9 +114,9 @@ export function Canvas() {
         edges={edges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
-        onNodesChange={store.onNodesChange}
-        onEdgesChange={store.onEdgesChange}
-        onConnect={store.onConnect}
+        onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
+        onConnect={onConnect}
         onNodeDragStop={onNodeDragStop}
         onConnectStart={onConnectStart}
         onConnectEnd={onConnectEnd}

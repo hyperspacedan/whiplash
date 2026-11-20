@@ -88,8 +88,7 @@ test("undo / redo via keyboard and buttons", async ({ page }) => {
   await page.getByTestId("topbar-redo").click();
   await expect(nodes(page)).toHaveCount(1);
 
-  // A 150px drag undoes in one step (wait out the 500ms capture window first).
-  await page.waitForTimeout(600);
+  // A 150px drag undoes in one step.
   const start = (await nodes(page).boundingBox())!;
   const p = await centre(page.getByTestId("node-label"));
   await page.mouse.move(p.x, p.y);
@@ -107,18 +106,52 @@ test("shortcuts are ignored while typing in an input", async ({ page }) => {
   const c = await centre(page.locator(".react-flow"));
   await dragToCanvas(page, "redis", c);
   await nodes(page).getByTestId("node-label").click();
-  await page.getByTestId("inspector-label").fill("typing");
+  await page.getByTestId("inspector-label").fill("cache-1");
+  await page.getByTestId("inspector-label").press("Enter");
+  await expect(nodes(page).getByTestId("node-label")).toHaveText("cache-1");
+  await page.getByTestId("inspector-label").focus();
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(300);
+  // The board's last change (the rename) was not undone, and the node is still there.
+  await expect(nodes(page)).toHaveCount(1);
+  await expect(nodes(page).getByTestId("node-label")).toHaveText("cache-1");
+});
+
+test("drop then immediate drag undoes only the drag", async ({ page }) => {
+  const c = await centre(page.locator(".react-flow"));
+  await dragToCanvas(page, "redis", c);
+  const start = (await nodes(page).boundingBox())!;
+  const p = await centre(page.getByTestId("node-label"));
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down();
+  await page.mouse.move(p.x + 75, p.y + 40, { steps: 8 });
+  await page.mouse.move(p.x + 150, p.y + 80, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => (await nodes(page).boundingBox())!.x).toBeGreaterThan(start.x + 100);
   await page.keyboard.press("Control+z");
   await expect(nodes(page)).toHaveCount(1);
+  await expect.poll(async () => Math.abs((await nodes(page).boundingBox())!.x - start.x)).toBeLessThan(2);
+});
+
+test("import then immediate rename undoes only the rename", async ({ page }) => {
+  await page.getByTestId("topbar-import-input").setInputFiles(fixture("gateway-postgres.json"));
+  await expect(nodes(page)).toHaveCount(2);
+  const gw = page.locator("[data-testid=node][data-kind=apiGateway]");
+  await gw.getByTestId("node-label").dblclick();
+  await gw.locator("input.nodrag").fill("renamed");
+  await gw.locator("input.nodrag").press("Enter");
+  await expect(nodes(page).filter({ hasText: "renamed" })).toHaveCount(1);
+  await page.locator(".react-flow__pane").click({ position: { x: 20, y: 20 } });
+  await page.keyboard.press("Control+z");
+  await expect(nodes(page)).toHaveCount(2);
+  await expect(nodes(page).filter({ hasText: "edge-gateway" })).toHaveCount(1);
 });
 
 test("group resize persists through undo/redo", async ({ page }) => {
   const c = await centre(page.locator(".react-flow"));
   await dragToCanvas(page, "group", c);
   const group = page.locator("[data-testid=node][data-kind=group]");
-  await group.getByTestId("node-label").click();
-  // Yjs UndoManager merges edits within captureTimeout (500ms); keep creation and resize separate steps.
-  await page.waitForTimeout(600);
+  // No waiting: resize immediately after the drop must still be its own undo step.
   const w0 = (await group.boundingBox())!.width;
   const handle = page.locator(".react-flow__resize-control.handle.bottom.right");
   const h = await centre(handle);

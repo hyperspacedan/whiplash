@@ -11,7 +11,12 @@ import { Field, TextField } from "./fields";
 const KIND_LABELS: Record<EdgeKind, string> = { traffic: "Traffic", replication: "Replication" };
 
 export function EdgeInspector({ edge }: { edge: FlowEdge }) {
-  const { doc } = useBoard();
+  const { doc, endGesture } = useBoard();
+  const commit = (fn: () => void) => {
+    endGesture();
+    fn();
+    endGesture();
+  };
   const kindId = useId();
   const kind = edge.data?.kind ?? "traffic";
 
@@ -26,7 +31,10 @@ export function EdgeInspector({ edge }: { edge: FlowEdge }) {
           id={kindId}
           data-testid="edge-inspector-kind"
           value={kind}
-          onChange={(e) => setEdgeKind(doc, edge.id, e.target.value as EdgeKind)}
+          onChange={(e) => {
+            const k = e.target.value as EdgeKind;
+            commit(() => setEdgeKind(doc, edge.id, k));
+          }}
           onKeyDown={(e) => e.stopPropagation()}
           className="w-full rounded-md border border-border-strong bg-surface px-2.5 py-1.5 text-[13px] leading-5 text-foreground outline-none focus:border-brand focus:ring-2 focus:ring-brand-soft"
         >
@@ -37,11 +45,11 @@ export function EdgeInspector({ edge }: { edge: FlowEdge }) {
           ))}
         </select>
       </Field>
-      <TextField label="Label" testId="edge-inspector-label" value={edge.data?.label ?? ""} onCommit={(v) => void setEdgeLabel(doc, edge.id, v.trim())} />
+      <TextField label="Label" testId="edge-inspector-label" value={edge.data?.label ?? ""} onCommit={(v) => void commit(() => setEdgeLabel(doc, edge.id, v.trim()))} />
       <button
         type="button"
         data-testid="inspector-delete"
-        onClick={() => removeEdges(doc, [edge.id])}
+        onClick={() => commit(() => removeEdges(doc, [edge.id]))}
         className="mt-2 inline-flex items-center justify-center gap-2 rounded-md border border-border-strong px-3 py-1.5 text-[13px] font-medium text-danger hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-brand-soft focus-visible:outline-none"
       >
         <Trash2 size={14} aria-hidden /> Delete

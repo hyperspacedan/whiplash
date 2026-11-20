@@ -11,13 +11,15 @@ import { NumberField, TextField } from "./fields";
 const RPS_MSG = "Enter a number of 0 or more, or leave blank";
 
 export function NodeInspector({ node }: { node: FlowNode }) {
-  const { doc } = useBoard();
+  const { doc, endGesture } = useBoard();
   const { data, id } = node;
   const visual = getKindVisual(data.kind);
   const isComponent = data.kind !== NOTE_KIND && data.kind !== GROUP_KIND;
 
   const save = (field: NodeDataField, value: unknown) => {
+    endGesture();
     const r = updateNodeData(doc, id, field, value);
+    endGesture();
     return r.ok ? null : r.error;
   };
 
@@ -43,7 +45,11 @@ export function NodeInspector({ node }: { node: FlowNode }) {
       <button
         type="button"
         data-testid="inspector-delete"
-        onClick={() => removeNodes(doc, [id])}
+        onClick={() => {
+          endGesture();
+          removeNodes(doc, [id]);
+          endGesture();
+        }}
         className="mt-2 inline-flex items-center justify-center gap-2 rounded-md border border-border-strong px-3 py-1.5 text-[13px] font-medium text-danger hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-brand-soft focus-visible:outline-none"
       >
         <Trash2 size={14} aria-hidden /> Delete

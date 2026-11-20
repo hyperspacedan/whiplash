@@ -4,8 +4,9 @@ import { Download, Redo2, Undo2, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import type * as Y from "yjs";
 import { docToTopology, loadTopology } from "../../doc/topology";
-import { GROUP_KIND, NOTE_KIND, parseTopology } from "../../domain/topology";
+import { GROUP_KIND, NOTE_KIND } from "../../domain/topology";
 import { downloadJson } from "../../lib/download";
+import { readTopologyFile } from "../../lib/readTopologyFile";
 import { Toast, type ToastMessage } from "../ui/Toast";
 import { useBoard } from "../editor/BoardContext";
 
@@ -37,7 +38,7 @@ function useUndoAvailability(undo: Y.UndoManager | null) {
 }
 
 export function TopBarActions() {
-  const { doc, undo } = useBoard();
+  const { doc, undo, endGesture } = useBoard();
   const { canUndo, canRedo } = useUndoAvailability(undo);
   const fileRef = useRef<HTMLInputElement>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -52,19 +53,14 @@ export function TopBarActions() {
     const file = input.files?.[0];
     input.value = ""; // allow re-importing the same file
     if (!file) return;
-    let json: unknown;
-    try {
-      json = JSON.parse(await file.text());
-    } catch {
-      show("error", "Import failed — file is not valid JSON");
-      return;
-    }
-    const r = parseTopology(json);
+    const r = await readTopologyFile(file);
     if (!r.ok) {
-      show("error", `Import failed — ${r.error}`);
+      show("error", r.error);
       return;
     }
+    endGesture();
     loadTopology(doc, r.topology);
+    endGesture();
     const n = r.topology.nodes.filter((x) => x.kind !== NOTE_KIND && x.kind !== GROUP_KIND).length;
     show("success", `Imported ${n} component${n === 1 ? "" : "s"}`);
   };

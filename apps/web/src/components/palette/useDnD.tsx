@@ -24,7 +24,7 @@ export type DragGhost = { kind: string; x: number; y: number };
  */
 export function useDnD() {
   const { screenToFlowPosition, getInternalNode } = useReactFlow();
-  const { doc, store } = useBoard();
+  const { doc, store, endGesture } = useBoard();
   // Per-user UI state (the drag ghost), never board content.
   const [ghost, setGhost] = useState<DragGhost | null>(null);
   const kindRef = useRef<string | null>(null);
@@ -44,11 +44,13 @@ export function useDnD() {
         }
       }
 
+      endGesture();
       const id = addNode(doc, { kind, position, parentId });
+      endGesture();
       store.setSelection([id], []);
       return id;
     },
-    [doc, store, getInternalNode],
+    [doc, store, getInternalNode, endGesture],
   );
 
   const onPointerDown = useCallback((kind: string, event: ReactPointerEvent<HTMLElement>) => {

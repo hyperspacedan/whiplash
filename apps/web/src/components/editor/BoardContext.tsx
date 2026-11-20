@@ -10,7 +10,13 @@ import { createBoardUndoManager } from "../../doc/undo";
  * listeners, so it is never created during render). Undo/redo callers treat
  * null as "not ready" and no-op.
  */
-export type Board = { doc: Y.Doc; store: FlowStore; undo: Y.UndoManager | null };
+export type Board = {
+  doc: Y.Doc;
+  store: FlowStore;
+  undo: Y.UndoManager | null;
+  /** Close the current undo step: call after every discrete gesture so the next edit never merges into it. */
+  endGesture: () => void;
+};
 
 const BoardContext = createContext<Board | null>(null);
 
@@ -36,7 +42,10 @@ export function BoardProvider({ doc, children }: { doc: Y.Doc; children: ReactNo
   }, [doc]);
 
   const undo = undoState?.doc === doc ? undoState.undo : null;
-  const board = useMemo<Board>(() => ({ doc, store, undo }), [doc, store, undo]);
+  const board = useMemo<Board>(
+    () => ({ doc, store, undo, endGesture: () => undo?.stopCapturing() }),
+    [doc, store, undo],
+  );
   return <BoardContext.Provider value={board}>{children}</BoardContext.Provider>;
 }
 
