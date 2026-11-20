@@ -127,3 +127,10 @@ A log of non-obvious technical decisions: what the situation was, what was caugh
 **Caught:** Two peers changing different fields of the same edge at once (e.g. kind and label) resolve last-writer-wins on the whole record, so one change is lost.
 **Fix:** Kept per the spec for Phase 1a; a concurrent-edit test is planned for Phase 2, when multiplayer lands, to decide whether edges move to nested `Y.Map`s like nodes.
 **Why:** Edges have few fields and rarely see concurrent edits; nested maps are a bigger change best made with real sync tests.
+
+## 2026-11-20 — Typecheck must not depend on a prior build
+
+**Context:** `layout.tsx` uses Next 16's global `LayoutProps` type, which Next generates into `.next/types`.
+**Caught:** On a fresh clone `npm run typecheck` failed (`Cannot find name 'LayoutProps'`) because those types only existed after `next build`; the worktree had passed only because it had already been built.
+**Fix:** The typecheck script runs `next typegen && tsc --noEmit`, generating route/layout types without a full build.
+**Why:** Contributors and CI run typecheck first; it has to work on a clean checkout.
