@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "fx-gw", "kind": "apiGateway", "role": "gateway", "label": "edge-gateway",
+      "position": { "x": 120, "y": 80 }, "parentId": null,
+      "rps": null, "capacityRps": null, "replicas": 1, "notes": "", "size": null
+    }
+  ],
+  "edges": [{ "id": "fx-e1", "source": "fx-gw", "target": "ghost", "kind": "traffic" }]
+}

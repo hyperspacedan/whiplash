@@ -1,0 +1,95 @@
+"use client";
+
+import { Download, Redo2, Undo2, Upload } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import type * as Y from "yjs";
+import { docToTopology, loadTopology } from "../../doc/topology";
+import { GROUP_KIND, NOTE_KIND, parseTopology } from "../../domain/topology";
+import { downloadJson } from "../../lib/download";
+import { Toast, type ToastMessage } from "../ui/Toast";
+import { useBoard } from "../editor/BoardContext";
+
+const BTN =
+  "inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 text-[13px] font-medium text-foreground transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-surface";
+
+const pad = (n: number) => String(n).padStart(2, "0");
+export function exportFilename(d = new Date()): string {
+  return `whiplash-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.json`;
+}
+
+/** Undo/redo availability, mirrored from the UndoManager's stack events (UI state only). */
+function useUndoAvailability(undo: Y.UndoManager | null) {
+  const [avail, setAvail] = useState({ canUndo: false, canRedo: false });
+  useEffect(() => {
+    if (!undo) return;
+    const sync = () => setAvail({ canUndo: undo.canUndo(), canRedo: undo.canRedo() });
+    sync();
+    undo.on("stack-item-added", sync);
+    undo.on("stack-item-popped", sync);
+    undo.on("stack-cleared", sync);
+    return () => {
+      undo.off("stack-item-added", sync);
+      undo.off("stack-item-popped", sync);
+      undo.off("stack-cleared", sync);
+    };
+  }, [undo]);
+  return undo ? avail : { canUndo: false, canRedo: false };
+}
+
+export function TopBarActions() {
+  const { doc, undo } = useBoard();
+  const { canUndo, canRedo } = useUndoAvailability(undo);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const nextId = useRef(0);
+  const show = useCallback((kind: ToastMessage["kind"], text: string) => {
+    setToast({ id: ++nextId.current, kind, text });
+  }, []);
+  const dismiss = useCallback(() => setToast(null), []);
+
+  const onImport = async (e: ChangeEvent<HTMLInputElement>) => {
+    const input = e.currentTarget;
+    const file = input.files?.[0];
+    input.value = ""; // allow re-importing the same file
+    if (!file) return;
+    let json: unknown;
+    try {
+      json = JSON.parse(await file.text());
+    } catch {
+      show("error", "Import failed — file is not valid JSON");
+      return;
+    }
+    const r = parseTopology(json);
+    if (!r.ok) {
+      show("error", `Import failed — ${r.error}`);
+      return;
+    }
+    loadTopology(doc, r.topology);
+    const n = r.topology.nodes.filter((x) => x.kind !== NOTE_KIND && x.kind !== GROUP_KIND).length;
+    show("success", `Imported ${n} component${n === 1 ? "" : "s"}`);
+  };
+
+  return (
+    <>
+      <button type="button" data-testid="topbar-undo" className={BTN} disabled={!canUndo} onClick={() => undo?.undo()} aria-label="Undo" title="Undo (Ctrl+Z)">
+        <Undo2 size={15} aria-hidden />
+        <span className="hidden md:inline">Undo</span>
+      </button>
+      <button type="button" data-testid="topbar-redo" className={BTN} disabled={!canRedo} onClick={() => undo?.redo()} aria-label="Redo" title="Redo (Ctrl+Shift+Z)">
+        <Redo2 size={15} aria-hidden />
+        <span className="hidden md:inline">Redo</span>
+      </button>
+      <span className="mx-1 h-5 w-px bg-border" aria-hidden />
+      <button type="button" data-testid="topbar-import" className={BTN} onClick={() => fileRef.current?.click()}>
+        <Upload size={15} aria-hidden />
+        Import JSON
+      </button>
+      <button type="button" data-testid="topbar-export" className={BTN} onClick={() => downloadJson(exportFilename(), docToTopology(doc))}>
+        <Download size={15} aria-hidden />
+        Export JSON
+      </button>
+      <input ref={fileRef} data-testid="topbar-import-input" type="file" accept="application/json,.json" className="hidden" onChange={onImport} />
+      <Toast toast={toast} onDismiss={dismiss} />
+    </>
+  );
+}
