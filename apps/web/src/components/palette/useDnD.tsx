@@ -4,6 +4,7 @@ import { useReactFlow, type XYPosition } from "@xyflow/react";
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { addNode, DEFAULT_GROUP_SIZE } from "../../doc/nodes";
 import { GROUP_KIND, NOTE_KIND } from "../../domain/topology";
+import { findGroupAt } from "../canvas/groupHit";
 import { useBoard } from "../editor/BoardContext";
 
 /** Approximate rendered sizes, used to centre a new node on the drop point. */
@@ -35,19 +36,11 @@ export function useDnD() {
       let parentId: string | null = null;
 
       if (kind !== GROUP_KIND) {
-        // Topmost group whose absolute bounds contain the drop point becomes the parent.
-        const groups = store.getSnapshot().nodes.filter((n) => n.type === "group");
-        for (let i = groups.length - 1; i >= 0; i--) {
-          const g = getInternalNode(groups[i].id);
-          if (!g) continue;
-          const { x, y } = g.internals.positionAbsolute;
-          const w = g.measured.width ?? g.width ?? 0;
-          const h = g.measured.height ?? g.height ?? 0;
-          if (point.x >= x && point.x <= x + w && point.y >= y && point.y <= y + h) {
-            parentId = g.id;
-            position = { x: position.x - x, y: position.y - y };
-            break;
-          }
+        const groups = store.getSnapshot().nodes.filter((n) => n.type === "group").map((n) => n.id);
+        const hit = findGroupAt(groups, getInternalNode, point);
+        if (hit) {
+          parentId = hit.id;
+          position = { x: position.x - hit.origin.x, y: position.y - hit.origin.y };
         }
       }
 

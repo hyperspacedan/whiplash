@@ -6,14 +6,18 @@ import {
   Controls,
   MiniMap,
   ReactFlow,
+  useReactFlow,
   type EdgeTypes,
   type NodeTypes,
+  type OnNodeDrag,
   type OnSelectionChangeParams,
 } from "@xyflow/react";
 import { useCallback, useState } from "react";
 import type { FlowNode } from "../../doc/flowStore";
+import { setNodeParent } from "../../doc/nodes";
 import { useFlowStore } from "../../hooks/useFlowStore";
 import { useBoard } from "../editor/BoardContext";
+import { findGroupAt } from "./groupHit";
 import { ReplicationEdge } from "./edges/ReplicationEdge";
 import { TrafficEdge } from "./edges/TrafficEdge";
 import { ComponentNode } from "./nodes/ComponentNode";
@@ -40,7 +44,8 @@ function minimapColor(node: FlowNode): string {
  * routed into the store, which writes the doc (or its ephemeral layer).
  */
 export function Canvas() {
-  const { store } = useBoard();
+  const { doc, store } = useBoard();
+  const { getInternalNode } = useReactFlow();
   const { nodes, edges } = useFlowStore(store);
   // Per-user UI state only: reveals all handles while dragging a connection.
   const [connecting, setConnecting] = useState(false);
@@ -52,6 +57,28 @@ export function Canvas() {
         e.map((x) => x.id),
       ),
     [store],
+  );
+  // Re-parent each dragged node by where its centre landed (groups never move between parents).
+  const onNodeDragStop = useCallback<OnNodeDrag<FlowNode>>(
+    (_event, _node, dragged) => {
+      const nodes = store.getSnapshot().nodes;
+      const groupIds = nodes.filter((n) => n.type === "group").map((n) => n.id);
+      for (const d of dragged) {
+        const current = nodes.find((n) => n.id === d.id);
+        if (!current || current.type === "group") continue;
+        const internal = getInternalNode(d.id);
+        if (!internal) continue;
+        const abs = internal.internals.positionAbsolute;
+        const centre = {
+          x: abs.x + (internal.measured.width ?? 0) / 2,
+          y: abs.y + (internal.measured.height ?? 0) / 2,
+        };
+        const hit = findGroupAt(groupIds, getInternalNode, centre, d.id);
+        if ((hit?.id ?? null) === (current.parentId ?? null)) continue;
+        setNodeParent(doc, d.id, hit?.id ?? null, hit ? { x: abs.x - hit.origin.x, y: abs.y - hit.origin.y } : abs);
+      }
+    },
+    [doc, store, getInternalNode],
   );
   const onConnectStart = useCallback(() => setConnecting(true), []);
   const onConnectEnd = useCallback(() => setConnecting(false), []);
@@ -66,6 +93,7 @@ export function Canvas() {
         onNodesChange={store.onNodesChange}
         onEdgesChange={store.onEdgesChange}
         onConnect={store.onConnect}
+        onNodeDragStop={onNodeDragStop}
         onConnectStart={onConnectStart}
         onConnectEnd={onConnectEnd}
         onSelectionChange={onSelectionChange}
