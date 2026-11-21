@@ -15,6 +15,18 @@ describe("renderShapes", () => {
     expect(renderShapes(shapes, palette)).toEqual(renderShapes(shapes, palette));
   });
 
+  it.each([0, 5])("is deterministic for every shape type with seed %i", (seed) => {
+    const b = { ...base, seed };
+    const shapes: Shape[] = [
+      { ...b, id: "r", type: "rect", ...box, fill: true },
+      { ...b, id: "e", type: "ellipse", ...box },
+      { ...b, id: "d", type: "diamond", ...box },
+      { ...b, id: "l", type: "line", x1: 5, y1: 5, x2: 70, y2: 40 },
+      { ...b, id: "a", type: "arrow", x1: 5, y1: 5, x2: 70, y2: 40 },
+    ];
+    expect(renderShapes(shapes, palette)).toEqual(renderShapes(shapes, palette));
+  });
+
   it.each(["rect", "ellipse", "diamond"] as const)("%s yields a path", (type) => {
     const r = renderShapes([{ ...base, id: "a", type, ...box }], palette);
     expect(r.paths.length).toBeGreaterThanOrEqual(1);

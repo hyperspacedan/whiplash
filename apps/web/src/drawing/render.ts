@@ -53,7 +53,7 @@ export function renderShapes(
   for (const s of shapes) {
     const color = palette[s.stroke];
     const strokeWidth = STROKE_WIDTH[s.width];
-    const opts = { seed: s.seed, roughness: 1.2, bowing: 1, strokeWidth, stroke: color };
+    const opts = { seed: s.seed + 1, roughness: 1.2, bowing: 1, strokeWidth, stroke: color };
     const line = (x1: number, y1: number, x2: number, y2: number) =>
       fromDrawable(generator.line(x1, y1, x2, y2, opts));
 
@@ -103,7 +103,8 @@ export function renderShapes(
           smoothing: 0.5,
           streamline: 0.5,
         });
-        paths.push({ d: getSvgPathFromStroke(outline), stroke: null, fill: color, strokeWidth: 0 });
+        const d = getSvgPathFromStroke(outline);
+        if (d) paths.push({ d, stroke: null, fill: color, strokeWidth: 0 });
         break;
       }
     }
