@@ -6,8 +6,8 @@ import { IMPORT_ORIGIN, LOCAL_ORIGIN } from "./origins";
 export const UNDO_TRACKED_ORIGINS: Set<unknown> = new Set([LOCAL_ORIGIN, IMPORT_ORIGIN]);
 
 export function createBoardUndoManager(doc: Y.Doc): Y.UndoManager {
-  const { nodes, edges } = getBoardMaps(doc);
-  return new Y.UndoManager([nodes, edges], {
+  const { nodes, edges, componentDefs } = getBoardMaps(doc);
+  return new Y.UndoManager([nodes, edges, componentDefs], {
     // Yjs mutates the set it is given (adds the manager itself); pass a copy.
     trackedOrigins: new Set(UNDO_TRACKED_ORIGINS),
     captureTimeout: CAPTURE_TIMEOUT_MS,

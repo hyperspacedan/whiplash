@@ -2,10 +2,13 @@
 
 import { useReactFlow, type XYPosition } from "@xyflow/react";
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { getDefsMap } from "../../doc/componentDefs";
 import { addNode, DEFAULT_GROUP_SIZE } from "../../doc/nodes";
+import { resolveKind } from "../../domain/kinds";
 import { GROUP_KIND, NOTE_KIND } from "../../domain/topology";
 import { findGroupAt } from "../canvas/groupHit";
 import { useBoard } from "../editor/BoardContext";
+import type { ToastMessage } from "../ui/Toast";
 
 /** Approximate rendered sizes, used to centre a new node on the drop point. */
 function footprint(kind: string): { w: number; h: number } {
@@ -20,7 +23,9 @@ export type DragGhost = { kind: string; x: number; y: number };
  * Pointer-events drag-and-drop from the palette onto the canvas, after React
  * Flow's DnD example: capture the pointer on the palette item, follow it with
  * a ghost, and on release drop only if `elementFromPoint` is inside `.react-flow`.
- * The drop writes straight to the Y.Doc via `addNode`.
+ * The drop writes straight to the Y.Doc via `addNode`. A custom kind whose
+ * definition is gone by drop time (undone, or deleted by a peer, mid-drag) is
+ * skipped with a toast instead of throwing.
  */
 export function useDnD() {
   const { screenToFlowPosition, getInternalNode } = useReactFlow();
@@ -28,9 +33,16 @@ export function useDnD() {
   // Per-user UI state (the drag ghost), never board content.
   const [ghost, setGhost] = useState<DragGhost | null>(null);
   const kindRef = useRef<string | null>(null);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const toastId = useRef(0);
+  const dismissToast = useCallback(() => setToast(null), []);
 
   const dropAt = useCallback(
     (kind: string, point: XYPosition) => {
+      if (!resolveKind(kind, getDefsMap(doc))) {
+        setToast({ id: ++toastId.current, kind: "error", text: "That component was deleted" });
+        return null;
+      }
       const size = footprint(kind);
       let position = { x: point.x - size.w / 2, y: point.y - size.h / 2 };
       let parentId: string | null = null;
@@ -75,10 +87,11 @@ export function useDnD() {
       // The ghost is pointer-events:none, so it never shadows the real target.
       const under = document.elementFromPoint(e.clientX, e.clientY);
       const onPane = !!under?.closest(".react-flow") && !under.closest(".react-flow__panel");
-      if (kind && onPane) {
-        dropAt(kind, screenToFlowPosition({ x: e.clientX, y: e.clientY }));
+      try {
+        if (kind && onPane) dropAt(kind, screenToFlowPosition({ x: e.clientX, y: e.clientY }));
+      } finally {
+        end();
       }
-      end();
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") end();
@@ -107,5 +120,5 @@ export function useDnD() {
     [dropAt, screenToFlowPosition],
   );
 
-  return { ghost, onPointerDown, addAtViewportCentre };
+  return { ghost, onPointerDown, addAtViewportCentre, toast, dismissToast };
 }

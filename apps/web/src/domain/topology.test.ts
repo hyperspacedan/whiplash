@@ -158,3 +158,45 @@ describe("parseTopology hardening", () => {
     expect(one(node({ kind: "note", role: null, text: "hi" })).ok).toBe(true);
   });
 });
+
+describe("parseTopology componentDefs", () => {
+  const def = (over: Record<string, unknown> = {}) => ({ id: "d1", name: "Vitess", description: "", actsLike: "database", drawing: [], ...over });
+  const withCustom = (over: Record<string, unknown> = {}) =>
+    topo({
+      componentDefs: [def()],
+      nodes: [node({ id: "c1", kind: "custom:d1", role: "database" })],
+      edges: [],
+      ...over,
+    });
+
+  it("parses a custom node with its def", () => {
+    expect(parseTopology(withCustom()).ok).toBe(true);
+  });
+  it("defaults componentDefs to []", () => {
+    const r = parseTopology(topo());
+    expect(r.ok && r.topology.componentDefs).toEqual([]);
+  });
+  it("rejects a custom kind with no def", () => {
+    const r = parseTopology(withCustom({ nodes: [node({ id: "c1", kind: "custom:d9", role: "database" })] }));
+    expect(r).toEqual({ ok: false, error: "nodes.0.kind: references missing component definition 'd9'" });
+  });
+  it("rejects a role mismatch for a custom kind", () => {
+    const r = parseTopology(withCustom({ nodes: [node({ id: "c1", kind: "custom:d1", role: "cache" })] }));
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/^nodes\.0\.role:/);
+  });
+  it("rejects duplicate def ids", () => {
+    const r = parseTopology(withCustom({ componentDefs: [def(), def()] }));
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/^componentDefs\.1\.id:/);
+  });
+  it("rejects a malformed drawing in a def", () => {
+    const r = parseTopology(withCustom({ componentDefs: [def({ drawing: [{ type: "star" }] })] }));
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/^componentDefs\.0\.drawing/);
+  });
+  it("allows customDeleted nodes", () => {
+    const r = parseTopology(topo({ nodes: [node({ id: "c1", kind: "customDeleted", role: "other" })], edges: [] }));
+    expect(r.ok).toBe(true);
+  });
+});

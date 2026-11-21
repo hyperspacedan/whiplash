@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, Redo2, Undo2, Upload } from "lucide-react";
+import { Download, Plus, Redo2, Undo2, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import type * as Y from "yjs";
 import { docToTopology, loadTopology } from "../../doc/topology";
@@ -37,7 +37,7 @@ function useUndoAvailability(undo: Y.UndoManager | null) {
   return undo ? avail : { canUndo: false, canRedo: false };
 }
 
-export function TopBarActions() {
+export function TopBarActions({ onNewCustom }: { onNewCustom: () => void }) {
   const { doc, undo, endGesture } = useBoard();
   const { canUndo, canRedo } = useUndoAvailability(undo);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -67,6 +67,11 @@ export function TopBarActions() {
 
   return (
     <>
+      <button type="button" data-testid="topbar-custom" className={BTN} onClick={onNewCustom} aria-haspopup="dialog">
+        <Plus size={15} aria-hidden />
+        Custom component
+      </button>
+      <span className="mx-1 h-5 w-px bg-border" aria-hidden />
       <button type="button" data-testid="topbar-undo" className={BTN} disabled={!canUndo} onClick={() => undo?.undo()} aria-label="Undo" title="Undo (Ctrl+Z)">
         <Undo2 size={15} aria-hidden />
         <span className="hidden md:inline">Undo</span>

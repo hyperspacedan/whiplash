@@ -26,6 +26,12 @@
   --note-fg: #78350f;
   --group-bg: rgb(113 113 122 / 0.05);
   --group-border: #a1a1aa;
+  --draw-ink: #18181b;
+  --draw-slate: #52525b;
+  --draw-red: #dc2626;
+  --draw-amber: #b45309;
+  --draw-green: #15803d;
+  --draw-blue: #2563eb;
 }
 
 /* ---------- Design tokens (dark) ---------- */
@@ -53,6 +59,12 @@
     --note-fg: #fde68a;
     --group-bg: rgb(161 161 170 / 0.05);
     --group-border: #52525b;
+    --draw-ink: #ececee;
+    --draw-slate: #a1a1aa;
+    --draw-red: #f87171;
+    --draw-amber: #fbbf24;
+    --draw-green: #4ade80;
+    --draw-blue: #60a5fa;
   }
 }
 
@@ -227,6 +239,17 @@ body {
   color: var(--accent);
   background: color-mix(in oklab, var(--accent) 12%, var(--surface));
   border: 1px solid color-mix(in oklab, var(--accent) 22%, transparent);
+}
+/* A custom component's drawing carries its own colours: a neutral chip frames it. */
+.wl-chip-drawing {
+  background: var(--surface);
+  border-color: var(--border);
+}
+/* The component's definition was deleted: an empty, dashed chip. */
+.wl-chip-deleted {
+  color: var(--muted);
+  background: transparent;
+  border: 1px dashed var(--border-strong);
 }
 .wl-chip-sm {
   width: 24px;

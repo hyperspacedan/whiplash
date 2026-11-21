@@ -1,8 +1,9 @@
 import { nanoid } from "nanoid";
 import * as Y from "yjs";
-import { getCatalogEntry } from "../domain/catalog";
+import { resolveKind } from "../domain/kinds";
 import { GROUP_KIND, NOTE_KIND, NodeDataSchema, type NodeDataField } from "../domain/topology";
 import { getBoardMaps, type Size, type XY } from "./board";
+import { getDefsMap } from "./componentDefs";
 import { LOCAL_ORIGIN } from "./origins";
 
 const finiteXY = (p: XY) => Number.isFinite(p.x) && Number.isFinite(p.y);
@@ -51,9 +52,9 @@ export function addNode(
     defaultLabel = "Group";
     defaultSize = { ...DEFAULT_GROUP_SIZE };
   } else {
-    const entry = getCatalogEntry(kind);
-    if (!entry) throw new Error(`Unknown node kind '${kind}'`);
-    defaultLabel = entry.name;
+    const resolved = resolveKind(kind, getDefsMap(doc));
+    if (!resolved) throw new Error(`Unknown node kind '${kind}'`);
+    defaultLabel = resolved.name;
   }
   if (!finiteXY(input.position)) throw new Error("addNode: position must be finite");
   if (input.size && !finiteSize(input.size)) throw new Error("addNode: size must be finite");

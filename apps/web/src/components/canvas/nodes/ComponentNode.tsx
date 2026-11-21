@@ -1,21 +1,45 @@
 "use client";
 
 import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { Box, CircleDashed } from "lucide-react";
 import { memo } from "react";
-import type { FlowNode } from "../../../doc/flowStore";
+import type { FlowNode, FlowNodeData } from "../../../doc/flowStore";
 import { ROLE_LABELS } from "../../../domain/roles";
+import { DrawingSvg } from "../../../drawing/DrawingSvg";
 import { EditableLabel } from "./EditableLabel";
-import { accentStyle, formatRps, getKindVisual } from "../visuals";
+import { accentStyle, formatRps, ICONS, visualAccent } from "../visuals";
+
+/** The node's icon chip: a catalog icon, a custom def's drawing, or a dashed chip for a deleted def. */
+function KindChip({ visual, name }: Pick<FlowNodeData, "visual" | "name">) {
+  if (visual.type === "drawing") {
+    return (
+      <span className="wl-chip wl-chip-drawing" aria-hidden>
+        <DrawingSvg shapes={visual.shapes} size={24} title={name} />
+      </span>
+    );
+  }
+  if (visual.type === "deleted") {
+    return (
+      <span data-testid="node-deleted-chip" className="wl-chip wl-chip-deleted" aria-hidden>
+        <CircleDashed size={16} strokeWidth={2} />
+      </span>
+    );
+  }
+  const Icon = ICONS[visual.icon] ?? Box;
+  return (
+    <span className="wl-chip" aria-hidden>
+      <Icon size={16} strokeWidth={2} />
+    </span>
+  );
+}
 
 function ComponentNodeImpl({ id, data }: NodeProps<FlowNode>) {
-  const visual = getKindVisual(data.kind);
-  const Icon = visual.icon;
   const { rps, capacityRps, replicas } = data;
   const showLoad = rps !== null || capacityRps !== null;
   const utilisation = rps !== null && capacityRps ? rps / capacityRps : null;
   const over = utilisation !== null && utilisation > 1;
-  // Subtitle: the catalog type, or the role when the label already says the type.
-  const subtitle = data.label.trim() === visual.name && data.role ? ROLE_LABELS[data.role] : visual.name;
+  // Subtitle: the kind's resolved name, or the role when the label already says it.
+  const subtitle = data.label.trim() === data.name && data.role ? ROLE_LABELS[data.role] : data.name;
 
   return (
     <div
@@ -23,7 +47,7 @@ function ComponentNodeImpl({ id, data }: NodeProps<FlowNode>) {
       data-kind={data.kind}
       data-stacked={replicas > 1}
       className="wl-node accent-scope"
-      style={accentStyle(visual.accent)}
+      style={accentStyle(visualAccent(data.visual))}
     >
       <Handle id="t" type="target" position={Position.Top} className="wl-handle" />
       <Handle id="l" type="target" position={Position.Left} className="wl-handle" />
@@ -31,12 +55,12 @@ function ComponentNodeImpl({ id, data }: NodeProps<FlowNode>) {
       <Handle id="r" type="source" position={Position.Right} className="wl-handle" />
 
       <div className="flex items-center gap-2.5">
-        <span className="wl-chip" aria-hidden>
-          <Icon size={16} strokeWidth={2} />
-        </span>
+        <KindChip visual={data.visual} name={data.name} />
         <div className="min-w-0 flex-1">
           <EditableLabel nodeId={id} value={data.label} className="truncate text-[13px] font-medium leading-5" />
-          <div className="truncate text-[11px] leading-4 text-muted">{subtitle}</div>
+          <div data-testid="node-subtitle" className="truncate text-[11px] leading-4 text-muted">
+            {subtitle}
+          </div>
         </div>
         {replicas > 1 && (
           <span

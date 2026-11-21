@@ -1,8 +1,9 @@
 "use client";
 
 import { ReactFlowProvider } from "@xyflow/react";
-import { useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Canvas } from "../canvas/Canvas";
+import { CustomComponentDialog } from "../custom/CustomComponentDialog";
 import { Inspector } from "../inspector/Inspector";
 import { Palette } from "../palette/Palette";
 import { TopBarActions } from "../topbar/TopBar";
@@ -42,8 +43,15 @@ function useUndoShortcuts() {
   }, [undo]);
 }
 
+/** Which custom-component dialog is open (per-user UI state): a new def, or the def being edited. */
+type CustomDialogTarget = { defId: string | null } | null;
+
 function Shell() {
   useUndoShortcuts();
+  const [customDialog, setCustomDialog] = useState<CustomDialogTarget>(null);
+  const openNewCustom = useCallback(() => setCustomDialog({ defId: null }), []);
+  const editCustom = useCallback((defId: string) => setCustomDialog({ defId }), []);
+  const closeCustom = useCallback(() => setCustomDialog(null), []);
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-background text-foreground">
       <header
@@ -56,11 +64,11 @@ function Shell() {
           System architecture canvas
         </span>
         <div className="ml-auto flex items-center gap-2">
-          <TopBarActions />
+          <TopBarActions onNewCustom={openNewCustom} />
         </div>
       </header>
       <div className="flex min-h-0 flex-1">
-        <Palette />
+        <Palette onNewCustom={openNewCustom} onEditDef={editCustom} />
         <main className="relative min-w-0 flex-1">
           <Canvas />
         </main>
@@ -69,9 +77,10 @@ function Shell() {
           aria-label="Inspector"
           className="h-full w-72 flex-none overflow-y-auto border-l border-border bg-surface"
         >
-          <Inspector />
+          <Inspector onEditDef={editCustom} />
         </aside>
       </div>
+      <CustomComponentDialog open={customDialog !== null} defId={customDialog?.defId ?? null} onClose={closeCustom} />
     </div>
   );
 }

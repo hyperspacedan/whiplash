@@ -2,11 +2,17 @@
 
 import { Search } from "lucide-react";
 import { createPortal } from "react-dom";
-import { useDeferredValue, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { CATALOG } from "../../domain/catalog";
+import { parseCustomKind, type ComponentDef } from "../../domain/componentDefs";
+import { DrawingSvg } from "../../drawing/DrawingSvg";
+import { useComponentDefs } from "../../hooks/useComponentDefs";
+import { useBoard } from "../editor/BoardContext";
 import { ROLE_LABELS, ROLES } from "../../domain/roles";
 import { GROUP_KIND, NOTE_KIND } from "../../domain/topology";
 import { accentStyle, getKindVisual } from "../canvas/visuals";
+import { Toast } from "../ui/Toast";
+import { CustomSection, ITEM_CLASS, type ItemHandlers } from "./CustomSection";
 import { useDnD, type DragGhost } from "./useDnD";
 
 type Item = { kind: string; name: string; description: string; haystack: string };
@@ -33,15 +39,7 @@ const SECTIONS: Section[] = [
   },
 ].filter((s) => s.items.length > 0);
 
-function PaletteItem({
-  item,
-  onPointerDown,
-  onKeyDown,
-}: {
-  item: Item;
-  onPointerDown: (e: PointerEvent<HTMLElement>) => void;
-  onKeyDown: (e: KeyboardEvent<HTMLElement>) => void;
-}) {
+function PaletteItem({ item, onPointerDown, onKeyDown }: { item: Item } & ItemHandlers) {
   const v = getKindVisual(item.kind);
   const Icon = v.icon;
   return (
@@ -52,7 +50,7 @@ function PaletteItem({
         title={item.description}
         onPointerDown={onPointerDown}
         onKeyDown={onKeyDown}
-        className="accent-scope group flex w-full cursor-grab touch-none items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-[13px] text-foreground transition-colors select-none hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:outline-2 focus-visible:outline-brand active:cursor-grabbing"
+        className={`accent-scope ${ITEM_CLASS}`}
         style={accentStyle(v.accent)}
       >
         <span className="wl-chip wl-chip-sm" aria-hidden>
@@ -64,12 +62,29 @@ function PaletteItem({
   );
 }
 
-function Ghost({ ghost }: { ghost: DragGhost }) {
+function Ghost({ ghost, defs }: { ghost: DragGhost; defs: ComponentDef[] }) {
+  const defId = parseCustomKind(ghost.kind);
+  const def = defId === null ? undefined : defs.find((d) => d.id === defId);
+  if (def) {
+    return createPortal(
+      <div
+        aria-hidden
+        data-testid="palette-ghost"
+        className="pointer-events-none fixed top-0 left-0 z-50 flex items-center gap-2 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-[13px] font-medium shadow-lg"
+        style={{ transform: `translate(${ghost.x + 12}px, ${ghost.y + 12}px)` }}
+      >
+        <DrawingSvg shapes={def.drawing} size={18} title={def.name} />
+        {def.name}
+      </div>,
+      document.body,
+    );
+  }
   const v = getKindVisual(ghost.kind);
   const Icon = v.icon;
   return createPortal(
     <div
       aria-hidden
+      data-testid="palette-ghost"
       className="accent-scope pointer-events-none fixed top-0 left-0 z-50 flex items-center gap-2 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-[13px] font-medium shadow-lg"
       style={{ ...accentStyle(v.accent), transform: `translate(${ghost.x + 12}px, ${ghost.y + 12}px)` }}
     >
@@ -82,11 +97,25 @@ function Ghost({ ghost }: { ghost: DragGhost }) {
   );
 }
 
-/** Catalog palette: search, role-grouped items, pointer drag onto the canvas. */
-export function Palette() {
+type PaletteProps = { onNewCustom: () => void; onEditDef: (defId: string) => void };
+
+/** Palette: search, the board's custom components, role-grouped catalog items, pointer drag onto the canvas. */
+export function Palette({ onNewCustom, onEditDef }: PaletteProps) {
   const [query, setQuery] = useState("");
   const deferred = useDeferredValue(query);
-  const { ghost, onPointerDown, addAtViewportCentre } = useDnD();
+  const { ghost, onPointerDown, addAtViewportCentre, toast, dismissToast } = useDnD();
+  const { doc } = useBoard();
+  const defs = useComponentDefs(doc);
+
+  const handlers = (kind: string): ItemHandlers => ({
+    onPointerDown: (e) => onPointerDown(kind, e),
+    onKeyDown: (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        addAtViewportCentre(kind);
+      }
+    },
+  });
 
   const sections = useMemo(() => {
     const q = deferred.trim().toLowerCase();
@@ -95,6 +124,12 @@ export function Palette() {
       (s) => s.items.length > 0,
     );
   }, [deferred]);
+
+  const customDefs = useMemo(() => {
+    const q = deferred.trim().toLowerCase();
+    if (!q) return defs;
+    return defs.filter((d) => `${d.name} ${d.description} custom`.toLowerCase().includes(q));
+  }, [defs, deferred]);
 
   return (
     <aside
@@ -120,7 +155,14 @@ export function Palette() {
       </div>
 
       <nav className="min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-4">
-        {sections.length === 0 ? (
+        <CustomSection
+          defs={customDefs}
+          empty={defs.length === 0 && !deferred.trim()}
+          handlers={handlers}
+          onNewCustom={onNewCustom}
+          onEditDef={onEditDef}
+        />
+        {sections.length === 0 && customDefs.length === 0 ? (
           <p className="px-2 py-6 text-center text-[13px] text-muted">No components match “{query.trim()}”.</p>
         ) : (
           sections.map((s) => (
@@ -130,17 +172,7 @@ export function Palette() {
               </h2>
               <ul>
                 {s.items.map((item) => (
-                  <PaletteItem
-                    key={item.kind}
-                    item={item}
-                    onPointerDown={(e) => onPointerDown(item.kind, e)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        addAtViewportCentre(item.kind);
-                      }
-                    }}
-                  />
+                  <PaletteItem key={item.kind} item={item} {...handlers(item.kind)} />
                 ))}
               </ul>
             </section>
@@ -151,7 +183,8 @@ export function Palette() {
       <p className="border-t border-border px-4 py-2.5 text-[11px] leading-4 text-muted">
         Drag onto the canvas, or press Enter
       </p>
-      {ghost ? <Ghost ghost={ghost} /> : null}
+      {ghost ? <Ghost ghost={ghost} defs={defs} /> : null}
+      <Toast toast={toast} onDismiss={dismissToast} />
     </aside>
   );
 }

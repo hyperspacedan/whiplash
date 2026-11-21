@@ -7,7 +7,7 @@ const file = (body: string) => new File([body], "t.json", { type: "application/j
 describe("readTopologyFile", () => {
   it("accepts a valid topology", async () => {
     const r = await readTopologyFile(file(JSON.stringify(valid)));
-    expect(r).toEqual({ ok: true, topology: valid });
+    expect(r).toEqual({ ok: true, topology: { ...valid, componentDefs: [] } });
   });
 
   it("rejects files over 5 MB before reading them", async () => {
