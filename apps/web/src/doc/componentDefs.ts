@@ -2,7 +2,7 @@ import { nanoid } from "nanoid";
 import type * as Y from "yjs";
 import { CUSTOM_DELETED_KIND, ComponentDefSchema, customKind, type ComponentDef } from "../domain/componentDefs";
 import { getBoardMaps } from "./board";
-import { validDefs } from "./guards";
+import { readNodeMap, validDefs } from "./guards";
 import { LOCAL_ORIGIN } from "./origins";
 
 const MAX_NAME = 60;
@@ -71,8 +71,9 @@ export function removeComponentDef(doc: Y.Doc, id: string, origin: unknown = LOC
   let converted = 0;
   doc.transact(() => {
     componentDefs.delete(id);
-    nodes.forEach((node) => {
-      if (node.get("kind") !== kind) return;
+    nodes.forEach((value) => {
+      const node = readNodeMap(value);
+      if (!node || node.get("kind") !== kind) return;
       node.set("kind", CUSTOM_DELETED_KIND);
       converted++;
     });
@@ -84,7 +85,7 @@ export function countInstances(doc: Y.Doc, id: string): number {
   const kind = customKind(id);
   let n = 0;
   getBoardMaps(doc).nodes.forEach((node) => {
-    if (node.get("kind") === kind) n++;
+    if (readNodeMap(node)?.get("kind") === kind) n++;
   });
   return n;
 }

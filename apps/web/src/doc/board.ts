@@ -21,14 +21,16 @@ export type Size = { w: number; h: number };
  * each a plain JSON ComponentDef replaced whole on save (no nested Y types).
  */
 export function getBoardMaps(doc: Y.Doc): {
-  nodes: Y.Map<Y.Map<unknown>>;
-  edges: Y.Map<EdgeRecord>;
+  /** Values should be node Y.Maps, but a peer can write anything: read through readNodeMap. */
+  nodes: Y.Map<unknown>;
+  /** Values should be EdgeRecords, but a peer can write anything: read through readEdge. */
+  edges: Y.Map<unknown>;
   meta: Y.Map<unknown>;
   componentDefs: Y.Map<ComponentDef>;
 } {
   return {
-    nodes: doc.getMap("nodes") as Y.Map<Y.Map<unknown>>,
-    edges: doc.getMap("edges") as Y.Map<EdgeRecord>,
+    nodes: doc.getMap("nodes"),
+    edges: doc.getMap("edges"),
     meta: doc.getMap("meta"),
     componentDefs: doc.getMap("componentDefs") as Y.Map<ComponentDef>,
   };

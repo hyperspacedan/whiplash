@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import type { Shape } from "../domain/shapes";
 import { getBoardMaps } from "./board";
-import { readDef, readEdge, readNodeData, readNodeFields, validDefs } from "./guards";
+import { readDef, readEdge, readNodeData, readNodeFields, readNodeMap, validDefs } from "./guards";
 
 const RECT: Shape = { id: "s1", type: "rect", seed: 1, stroke: "ink", width: "thin", x: 10, y: 10, w: 50, h: 40, fill: false };
 const goodDef = () => ({ id: "d1", name: "Ledger", description: "", actsLike: "database", drawing: [RECT] });
@@ -95,6 +95,14 @@ describe("readNodeData", () => {
     expect(readNodeData(node.get("data"))).toMatchObject({ label: "n", text: "hello" });
     expect(readNodeData(undefined)).toEqual({ label: "", rps: null, capacityRps: null, replicas: 1, notes: "" });
     expect(readNodeData("garbage")).toEqual({ label: "", rps: null, capacityRps: null, replicas: 1, notes: "" });
+  });
+});
+
+describe("readNodeMap", () => {
+  it("passes Y.Maps and rejects anything else", () => {
+    const m = new Y.Map<unknown>();
+    expect(readNodeMap(m)).toBe(m);
+    for (const v of [5, null, undefined, "n", { kind: "redis" }, new Y.Array()]) expect(readNodeMap(v)).toBeNull();
   });
 });
 

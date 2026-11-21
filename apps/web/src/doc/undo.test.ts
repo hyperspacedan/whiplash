@@ -44,7 +44,7 @@ describe("undo manager", () => {
     um.stopCapturing();
     moveNode(doc, id, { x: 5, y: 5 }, "remote-test");
     um.undo();
-    expect(getBoardMaps(doc).nodes.get(id)!.get("position")).toEqual({ x: 5, y: 5 });
+    expect((getBoardMaps(doc).nodes.get(id) as Y.Map<unknown>).get("position")).toEqual({ x: 5, y: 5 });
   });
 
   it("merges moves spaced 300ms apart over >500ms into one step", () => {
@@ -116,7 +116,7 @@ describe("undo of component definitions", () => {
     expect(removeComponentDef(doc, defId)).toBe(3);
     um.undo();
     expect(docToTopology(doc)).toEqual(before);
-    for (const id of ids) expect(getBoardMaps(doc).nodes.get(id)!.get("kind")).toBe(customKind(defId));
+    for (const id of ids) expect((getBoardMaps(doc).nodes.get(id) as Y.Map<unknown>).get("kind")).toBe(customKind(defId));
   });
 });
 

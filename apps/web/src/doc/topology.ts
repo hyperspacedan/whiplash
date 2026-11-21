@@ -3,7 +3,7 @@ import { CUSTOM_DELETED_KIND } from "../domain/componentDefs";
 import { resolveKind } from "../domain/kinds";
 import { GROUP_KIND, NOTE_KIND, isConnectableKind, type Topology, TopologyEdge, TopologyNode } from "../domain/topology";
 import { getBoardMaps } from "./board";
-import { readEdge, readNodeData, readNodeFields, type NodeFields } from "./guards";
+import { readEdge, readNodeData, readNodeFields, readNodeMap, type NodeFields } from "./guards";
 import { IMPORT_ORIGIN } from "./origins";
 import { getDefsMap } from "./componentDefs";
 import { createNodeMap } from "./nodes";
@@ -26,9 +26,16 @@ export function docToTopology(doc: Y.Doc): Topology {
   const outNodes: TopologyNode[] = [];
   // Concurrent peer edits can leave dangling refs or malformed values; export only a valid view.
   const fields = new Map<string, NodeFields>();
-  nodes.forEach((node, id) => fields.set(id, readNodeFields(node)));
+  const nodeMaps = new Map<string, Y.Map<unknown>>();
+  nodes.forEach((value, id) => {
+    // A non-map entry from a peer is not a node: skip it.
+    const node = readNodeMap(value);
+    if (!node) return;
+    nodeMaps.set(id, node);
+    fields.set(id, readNodeFields(node));
+  });
   const isGroup = (id: string) => fields.get(id)?.kind === GROUP_KIND;
-  nodes.forEach((node, id) => {
+  nodeMaps.forEach((node, id) => {
     const f = fields.get(id)!;
     // A def deleted (or made invalid) by a peer, or an unknown kind: export the orphan as customDeleted.
     const kind = resolveKind(f.kind, defs) ? f.kind : CUSTOM_DELETED_KIND;

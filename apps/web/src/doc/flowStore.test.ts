@@ -147,7 +147,7 @@ describe("flowStore", () => {
     expect(s.edges[0].selected).toBeFalsy();
     store.onNodesChange([{ type: "remove", id: b }]);
     // re-adding a node with a reused id must not resurrect stale selection
-    getBoardMaps(doc).nodes.set(b, getBoardMaps(doc).nodes.get(a)!.clone());
+    getBoardMaps(doc).nodes.set(b, (getBoardMaps(doc).nodes.get(a) as Y.Map<unknown>).clone());
     expect(store.getSnapshot().nodes.find((n) => n.id === b)!.selected).toBeFalsy();
   });
 
@@ -173,11 +173,11 @@ describe("flowStore", () => {
     const g = addNode(doc, { kind: "group", position: { x: 0, y: 0 } });
     const { nodes, edges } = getBoardMaps(doc);
     const store = createFlowStore(doc);
-    nodes.get(a)!.set("parentId", "ghost"); // simulated concurrent merge result
-    nodes.get(b)!.set("parentId", a); // parent exists but is not a group
+    (nodes.get(a) as Y.Map<unknown>).set("parentId", "ghost"); // simulated concurrent merge result
+    (nodes.get(b) as Y.Map<unknown>).set("parentId", a); // parent exists but is not a group
     expect(store.getSnapshot().nodes.find((n) => n.id === a)!.parentId).toBeUndefined();
     expect(store.getSnapshot().nodes.find((n) => n.id === b)!.parentId).toBeUndefined();
-    nodes.get(a)!.set("parentId", g);
+    (nodes.get(a) as Y.Map<unknown>).set("parentId", g);
     expect(store.getSnapshot().nodes.find((n) => n.id === a)!.parentId).toBe(g);
     nodes.delete(g); // parent deleted by a peer; child must be rebuilt
     expect(store.getSnapshot().nodes.find((n) => n.id === a)!.parentId).toBeUndefined();
@@ -240,7 +240,7 @@ describe("flowStore", () => {
     store.setSelection([], [e]);
     getBoardMaps(doc).nodes.delete(b); // peer deleted endpoint, edge left behind
     expect(store.getSnapshot().edges).toHaveLength(0);
-    getBoardMaps(doc).nodes.set(b, getBoardMaps(doc).nodes.get(a)!.clone());
+    getBoardMaps(doc).nodes.set(b, (getBoardMaps(doc).nodes.get(a) as Y.Map<unknown>).clone());
     expect(store.getSnapshot().edges[0].selected).toBeFalsy();
   });
 
@@ -266,7 +266,7 @@ describe("flowStore", () => {
     expect(n.height).toBe(250);
     expect(Y.encodeStateVector(doc)).toEqual(sv); // nothing written to the doc
     // Resize end: caller persists via resizeNode, then React Flow emits resizing:false.
-    getBoardMaps(doc).nodes.get(g)!.set("size", { w: 410, h: 260 });
+    (getBoardMaps(doc).nodes.get(g) as Y.Map<unknown>).set("size", { w: 410, h: 260 });
     store.onNodesChange([{ type: "dimensions", id: g, resizing: false, dimensions: { width: 410, height: 260 } }]);
     n = store.getSnapshot().nodes[0];
     expect(n.width).toBe(410);
@@ -536,7 +536,7 @@ describe("flowStore custom components", () => {
     const d2 = saveDef(doc, def({ name: "Two" }));
     const moved = addNode(doc, { kind: customKind(d1), position: { x: 0, y: 0 } });
     const gone = addNode(doc, { kind: customKind(d1), position: { x: 0, y: 0 } });
-    getBoardMaps(doc).nodes.get(moved)!.set("kind", customKind(d2));
+    (getBoardMaps(doc).nodes.get(moved) as Y.Map<unknown>).set("kind", customKind(d2));
     getBoardMaps(doc).nodes.delete(gone);
     expect(byId(store, moved).data.name).toBe("Two");
 

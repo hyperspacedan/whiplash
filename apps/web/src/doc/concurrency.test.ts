@@ -175,6 +175,47 @@ describe("two-doc concurrency", () => {
     }
   });
 
+  it("non-map node entries and a null edge from a peer: canvas, export, deletes and edits keep working", () => {
+    const a = seed({
+      nodes: [node("s", "postgres", { role: "database" }), node("t", "redis", { role: "cache" }), node("g", "group", { size: { w: 320, h: 200 } })],
+      edges: [{ id: "e", source: "s", target: "t", kind: "traffic" }],
+    });
+    const store = createFlowStore(a, { schedule: () => () => {} });
+    store.subscribe(() => {});
+    const b = fork(a);
+    const { nodes, edges } = getBoardMaps(b);
+    b.transact(() => {
+      nodes.set("x", 5);
+      nodes.set("y", null);
+      edges.set("bad", null);
+      edges.set("e", null); // a peer clobbers a real edge
+    });
+    sync(a, b);
+
+    // Canvas and export skip the garbage.
+    expect(store.getSnapshot().nodes.map((n) => n.id).sort()).toEqual(["g", "s", "t"]);
+    expect(store.getSnapshot().edges).toEqual([]);
+    expect(expectValidExport(a).nodes.map((n) => n.id)).toEqual(["g", "s", "t"]);
+
+    // Ops that scan nodes and edges still work.
+    expect(updateNodeData(a, "s", "label", "primary")).toEqual({ ok: true });
+    expect(updateNodeData(a, "x", "label", "nope")).toMatchObject({ ok: false });
+    expect(addNode(a, { kind: "redis", position: { x: 1, y: 1 }, parentId: "g" })).toBeTruthy();
+    expect(() => removeNodes(a, ["t", "y"])).not.toThrow();
+    removeNodes(a, ["g"]);
+    setEdgeKind(a, "bad", "replication"); // invalid record: no-op
+    setEdgeLabel(a, "bad", "x");
+    expect(getBoardMaps(a).edges.get("bad")).toBeNull();
+    expect(countInstances(a, "d1")).toBe(0);
+    expect(removeComponentDef(a, "d1")).toBe(0);
+    store.onNodesChange([{ type: "remove", id: "s" }]);
+
+    const t = expectValidExport(a);
+    expect(t.nodes.map((n) => n.kind)).toEqual(["redis"]);
+    expect(store.getSnapshot().nodes.map((n) => n.data.kind)).toEqual(["redis"]);
+    store.destroy();
+  });
+
   it("three docs converge after cross edits", () => {
     const a = seed({ nodes: [node("n", "postgres", { role: "database" })] });
     const b = fork(a);

@@ -2,7 +2,7 @@ import { nanoid } from "nanoid";
 import type * as Y from "yjs";
 import { isConnectableKind, type EdgeKind } from "../domain/topology";
 import { getBoardMaps } from "./board";
-import { readEdge, readNodeFields } from "./guards";
+import { readEdge, readNodeFields, readNodeMap } from "./guards";
 import { LOCAL_ORIGIN } from "./origins";
 
 export function addEdge(
@@ -12,8 +12,8 @@ export function addEdge(
 ): string | null {
   const { nodes, edges } = getBoardMaps(doc);
   const kind = input.kind ?? "traffic";
-  const source = nodes.get(input.source);
-  const target = nodes.get(input.target);
+  const source = readNodeMap(nodes.get(input.source));
+  const target = readNodeMap(nodes.get(input.target));
   if (!source || !target) return null;
   // Notes and groups annotate the board; they never carry traffic.
   if (!isConnectableKind(readNodeFields(source).kind) || !isConnectableKind(readNodeFields(target).kind)) return null;
@@ -35,14 +35,15 @@ export function removeEdges(doc: Y.Doc, ids: string[], origin: unknown = LOCAL_O
 
 export function setEdgeKind(doc: Y.Doc, id: string, kind: EdgeKind, origin: unknown = LOCAL_ORIGIN): void {
   const { edges } = getBoardMaps(doc);
-  const e = edges.get(id);
+  // An invalid record from a peer is left alone rather than spread back.
+  const e = readEdge(edges.get(id));
   if (!e) return;
   doc.transact(() => edges.set(id, { ...e, kind }), origin);
 }
 
 export function setEdgeLabel(doc: Y.Doc, id: string, label: string, origin: unknown = LOCAL_ORIGIN): void {
   const { edges } = getBoardMaps(doc);
-  const e = edges.get(id);
+  const e = readEdge(edges.get(id));
   if (!e) return;
   doc.transact(() => edges.set(id, { ...e, label }), origin);
 }

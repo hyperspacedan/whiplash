@@ -12,8 +12,8 @@ import { CUSTOM_DELETED_KIND, customKind, parseCustomKind, type ComponentDef } f
 import { resolveKind, type KindVisual, type ResolvedKind } from "../domain/kinds";
 import type { Role } from "../domain/roles";
 import { GROUP_KIND, NOTE_KIND, isConnectableKind, type EdgeKind } from "../domain/topology";
-import { getBoardMaps, type EdgeRecord } from "./board";
-import { readEdge, readNodeData, readNodeFields, validDefs } from "./guards";
+import { getBoardMaps } from "./board";
+import { readEdge, readNodeData, readNodeFields, readNodeMap, validDefs } from "./guards";
 import { addEdge, removeEdges } from "./edges";
 import { moveNode, removeNodes } from "./nodes";
 import { LOCAL_ORIGIN } from "./origins";
@@ -110,7 +110,11 @@ export function createFlowStore(doc: Y.Doc, opts: { schedule?: FrameScheduler } 
   let nodesDirty = true;
   let edgesDirty = true;
 
-  const isGroup = (n: Y.Map<unknown> | undefined) => !!n && n.get("kind") === GROUP_KIND;
+  const nodeMap = (id: string) => readNodeMap(nodes.get(id));
+  const isGroup = (id: string) => {
+    const n = nodeMap(id);
+    return !!n && readNodeFields(n).kind === GROUP_KIND;
+  };
 
   function cacheNode(id: string, node: FlowNode) {
     const prevKind = nodeCache.get(id)?.data.kind;
@@ -139,10 +143,10 @@ export function createFlowStore(doc: Y.Doc, opts: { schedule?: FrameScheduler } 
   }
 
   function buildNode(id: string): FlowNode | undefined {
-    const n = nodes.get(id);
-    if (!n) return undefined;
+    const n = nodeMap(id);
+    if (!n) return undefined; // missing, or a non-map entry from a peer
     const { kind, position, parentId: rawParent, size } = readNodeFields(n);
-    const parentId = rawParent && kind !== GROUP_KIND && isGroup(nodes.get(rawParent)) ? rawParent : undefined;
+    const parentId = rawParent && kind !== GROUP_KIND && isGroup(rawParent) ? rawParent : undefined;
     const { text, ...d } = readNodeData(n.get("data"));
     const resolved = resolveForRender(kind, defs);
     const data: FlowNodeData = { kind, role: resolved.role, name: resolved.name, visual: resolved.visual, ...d };
@@ -196,9 +200,10 @@ export function createFlowStore(doc: Y.Doc, opts: { schedule?: FrameScheduler } 
     if (structural) {
       // Children's effective parentId depends on parent existence/kind.
       const direct = new Set(todo);
-      nodes.forEach((n, id) => {
-        const p = n.get("parentId");
-        if (typeof p === "string" && direct.has(p)) todo.add(id);
+      nodes.forEach((value, id) => {
+        const n = readNodeMap(value);
+        const p = n && readNodeFields(n).parentId;
+        if (p && direct.has(p)) todo.add(id);
       });
     }
     for (const id of todo) {
@@ -263,7 +268,7 @@ export function createFlowStore(doc: Y.Doc, opts: { schedule?: FrameScheduler } 
 
   let batching = 0;
   let pendingNotify = false;
-  function flush() {
+  function notify() {
     if (batching > 0) {
       pendingNotify = true;
       return;
@@ -283,7 +288,7 @@ export function createFlowStore(doc: Y.Doc, opts: { schedule?: FrameScheduler } 
     } finally {
       batching--;
     }
-    flush();
+    notify();
   }
 
   const onNodesDeep = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
@@ -300,11 +305,11 @@ export function createFlowStore(doc: Y.Doc, opts: { schedule?: FrameScheduler } 
       }
     }
     refreshNodes(ids, structural);
-    flush();
+    notify();
   };
-  const onEdges = (ev: Y.YMapEvent<EdgeRecord>) => {
+  const onEdges = (ev: Y.YMapEvent<unknown>) => {
     refreshEdges(ev.keysChanged);
-    flush();
+    notify();
   };
   const onDefs = (ev: Y.YMapEvent<ComponentDef>) => {
     const ids = new Set<string>();
@@ -312,11 +317,12 @@ export function createFlowStore(doc: Y.Doc, opts: { schedule?: FrameScheduler } 
       const kind = customKind(defId);
       // A node whose kind changed in the same transaction (removeComponentDef) is rebuilt by onNodesDeep.
       idsByKind.get(kind)?.forEach((id) => {
-        if (nodes.get(id)?.get("kind") === kind) ids.add(id);
+        const n = nodeMap(id);
+        if (n && readNodeFields(n).kind === kind) ids.add(id);
       });
     }
     refreshNodes(ids, false);
-    flush();
+    notify();
   };
 
   // ---- Lazy doc observation ----
@@ -339,9 +345,14 @@ export function createFlowStore(doc: Y.Doc, opts: { schedule?: FrameScheduler } 
       }
     }
     nodes.forEach((_n, id) => {
-      const built = buildNode(id)!;
+      const built = buildNode(id);
       const prev = nodeCache.get(id);
-      if (!prev || !sameJSON(prev, built)) {
+      if (!built) {
+        if (uncacheNode(id)) {
+          nodeEph.delete(id);
+          nodesDirty = true;
+        }
+      } else if (!prev || !sameJSON(prev, built)) {
         cacheNode(id, built);
         nodesDirty = true;
       }

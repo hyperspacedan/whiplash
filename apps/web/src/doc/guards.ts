@@ -49,7 +49,12 @@ export function readEdge(value: unknown): EdgeRecord | null {
   return edge;
 }
 
-export type NodeFields = { kind: string; position: XY; parentId: string | null; size: Size | null };
+/** The value if it is a node Y.Map, else null (a peer may store anything under a node id). */
+export function readNodeMap(value: unknown): Y.Map<unknown> | null {
+  return value instanceof Y.Map ? value : null;
+}
+
+export type NodeFields ={ kind: string; position: XY; parentId: string | null; size: Size | null };
 
 /** A node's structural fields with safe fallbacks for anything malformed. */
 export function readNodeFields(node: Y.Map<unknown>): NodeFields {
