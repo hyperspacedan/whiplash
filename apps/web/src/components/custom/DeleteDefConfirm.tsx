@@ -1,10 +1,14 @@
 "use client";
 
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
-import { useEffect, useId, useRef } from "react";
+import { useCallback, useEffect, useId, useRef, useSyncExternalStore } from "react";
+import { countInstances } from "../../doc/componentDefs";
+import { useComponentDef } from "../../hooks/useComponentDefs";
+import { useBoard } from "../editor/BoardContext";
 import { useModalContainment } from "./useModalContainment";
 
-export type DeleteDefTarget = { defId: string; name: string; count: number };
+/** The def awaiting confirmation; `name` is its name when the confirm opened. */
+export type DeleteDefTarget = { defId: string; name: string };
 
 type Props = { target: DeleteDefTarget | null; onConfirm: (defId: string) => void; onCancel: () => void };
 
@@ -35,6 +39,11 @@ export function DeleteDefConfirm({ target, onConfirm, onCancel }: Props) {
 }
 
 function ConfirmBody({ target, onConfirm, onCancel }: { target: DeleteDefTarget } & Omit<Props, "target">) {
+  const { doc, store } = useBoard();
+  // Live while open: a peer may add or remove instances, or rename the def.
+  const getCount = useCallback(() => countInstances(doc, target.defId), [doc, target.defId]);
+  const count = useSyncExternalStore(store.subscribe, getCount, () => 0);
+  const name = useComponentDef(target.defId)?.name ?? target.name;
   const reduce = useReducedMotion();
   const isPresent = useIsPresent();
   const headingId = useId();
@@ -78,10 +87,10 @@ function ConfirmBody({ target, onConfirm, onCancel }: { target: DeleteDefTarget 
       >
         <div className="px-5 pt-4 pb-3">
           <h2 id={headingId} className="truncate text-[15px] font-semibold tracking-tight">
-            Delete “{target.name}”?
+            Delete “{name}”?
           </h2>
           <p id={`${headingId}-msg`} className="mt-1.5 text-[13px] leading-5 text-muted">
-            {deleteDefMessage(target.count)}
+            {deleteDefMessage(count)}
           </p>
         </div>
         <footer className="flex justify-end gap-2 border-t border-border px-5 py-3">

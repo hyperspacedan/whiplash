@@ -19,12 +19,18 @@ export const CAPTURE_TIMEOUT_MS = 500;
 const SUSPENDED_CAPTURE_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 
 export type GestureController = {
-  /** Close the current undo step: call after every discrete gesture. */
+  /** Close the current undo step: call after every discrete gesture. Also ends an unfinished continuous gesture. */
   endGesture(): void;
   /** Start a drag/resize: closes the previous step and stops time-based splitting until the end. */
   beginContinuousGesture(): void;
   /** End a drag/resize: restores time-based capture and closes the step. */
   endContinuousGesture(): void;
+};
+
+/** What the controller's owner holds: it calls `dispose` on unmount or when the undo manager goes away. */
+export type OwnedGestureController = GestureController & {
+  /** Restore the normal capture timeout if a continuous gesture is still open. */
+  dispose(): void;
 };
 
 /**
@@ -35,11 +41,23 @@ export type GestureController = {
  * `flushWrites` runs before every boundary so writes still buffered for the
  * next frame (the flow store's coalesced drag/resize ticks) land in the step
  * they belong to.
+ *
+ * The suspended (24 h) timeout never outlives its gesture: `endGesture`,
+ * `dispose` and a new controller on the same manager all restore the normal one.
  */
-export function createGestureController(undo: Y.UndoManager | null, flushWrites: () => void = () => {}): GestureController {
+export function createGestureController(
+  undo: Y.UndoManager | null,
+  flushWrites: () => void = () => {},
+): OwnedGestureController {
+  const restore = () => {
+    if (undo) undo.captureTimeout = CAPTURE_TIMEOUT_MS;
+  };
+  // A new controller never starts mid-gesture, whatever an earlier one left behind.
+  restore();
   return {
     endGesture() {
       flushWrites();
+      restore(); // an aborted drag never reaches endContinuousGesture
       undo?.stopCapturing();
     },
     beginContinuousGesture() {
@@ -50,9 +68,9 @@ export function createGestureController(undo: Y.UndoManager | null, flushWrites:
     },
     endContinuousGesture() {
       flushWrites();
-      if (!undo) return;
-      undo.captureTimeout = CAPTURE_TIMEOUT_MS;
-      undo.stopCapturing();
+      restore();
+      undo?.stopCapturing();
     },
+    dispose: restore,
   };
 }

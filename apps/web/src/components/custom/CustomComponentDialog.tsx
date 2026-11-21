@@ -14,6 +14,7 @@ import { getDefsMap, saveComponentDef } from "@/doc/componentDefs";
 import { ROLE_LABELS, ROLES, type Role } from "@/domain/roles";
 import { MAX_DRAWING_BYTES, MAX_SHAPES } from "@/domain/shapes";
 import { DrawingSvg } from "@/drawing/DrawingSvg";
+import { useComponentDef } from "@/hooks/useComponentDefs";
 import { useBoard } from "../editor/BoardContext";
 import { DrawingPad } from "./DrawingPad";
 import { initialPadState, padReducer } from "./padReducer";
@@ -61,12 +62,16 @@ function DialogBody({ defId, onClose }: { defId: string | null; onClose: () => v
 
   // Local dialog UI state: the in-progress form and drawing (spec 5.2a); the Y.Doc is written only on save.
   const [existing] = useState(() => (defId ? getDefsMap(doc).get(defId) : undefined));
+  // Watch the edited def: a peer may delete it while this dialog is open. The draft stays as typed;
+  // Save then creates a new def (saveComponentDef does so for a missing id).
+  const live = useComponentDef(existing?.id ?? null);
+  const deletedByPeer = existing !== undefined && live === null;
   const [name, setName] = useState(existing?.name ?? "");
   const [description, setDescription] = useState(existing?.description ?? "");
   const [actsLike, setActsLike] = useState<Role>(existing?.actsLike ?? "other");
   const [pad, dispatch] = useReducer(padReducer, existing?.drawing ?? [], initialPadState);
   const [error, setError] = useState<string | null>(null);
-  const editing = existing !== undefined;
+  const editing = existing !== undefined && !deletedByPeer;
   // A changed drawing invalidates the last save error (adjusting state during render, not in an effect).
   const [errorShapes, setErrorShapes] = useState(pad.shapes);
   if (errorShapes !== pad.shapes) {
@@ -143,6 +148,15 @@ function DialogBody({ defId, onClose }: { defId: string | null; onClose: () => v
             </header>
 
             <div className="flex flex-col gap-4 px-5 py-4">
+              {deletedByPeer && (
+                <p
+                  data-testid="custom-def-deleted-notice"
+                  role="status"
+                  className="rounded-md border border-border bg-surface-2 px-3 py-2 text-[13px] leading-5 text-foreground"
+                >
+                  This component was deleted by someone else. Saving will create a new one.
+                </p>
+              )}
               <div className="grid grid-cols-[96px_1fr] items-center gap-x-3 gap-y-2.5">
                 <label htmlFor={`${headingId}-name`} className={LABEL}>
                   Name <span aria-hidden className="text-danger">*</span>

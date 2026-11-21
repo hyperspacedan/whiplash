@@ -6,6 +6,7 @@ import { Canvas } from "../canvas/Canvas";
 import { CustomComponentDialog } from "../custom/CustomComponentDialog";
 import { Inspector } from "../inspector/Inspector";
 import { Palette } from "../palette/Palette";
+import { PaletteDragProvider, usePaletteDrag } from "../palette/useDnD";
 import { TopBarActions } from "../topbar/TopBar";
 import { useBoard } from "./BoardContext";
 
@@ -25,22 +26,26 @@ function isTypingTarget(t: EventTarget | null): boolean {
   return t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName);
 }
 
-/** Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z or Ctrl+Y redo; left alone while typing. */
+/** Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z or Ctrl+Y redo; left alone while typing and during a palette drag. */
 function useUndoShortcuts() {
   const { undo } = useBoard();
+  const paletteDrag = usePaletteDrag();
   useEffect(() => {
     if (!undo) return;
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || isTypingTarget(e.target)) return;
       const k = e.key.toLowerCase();
-      if (k === "z" && !e.shiftKey) undo.undo();
-      else if ((k === "z" && e.shiftKey) || (k === "y" && !e.shiftKey)) undo.redo();
-      else return;
+      const action = k === "z" && !e.shiftKey ? "undo" : k === "z" || (k === "y" && !e.shiftKey) ? "redo" : null;
+      if (!action) return;
       e.preventDefault();
+      // Mid-drag the board must not change under the ghost: the key is swallowed.
+      if (paletteDrag.isActive()) return;
+      if (action === "undo") undo.undo();
+      else undo.redo();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo]);
+  }, [undo, paletteDrag]);
 }
 
 function TopBarFrame({ children }: { children?: ReactNode }) {
@@ -105,7 +110,9 @@ function Shell() {
 export function Editor() {
   return (
     <ReactFlowProvider>
-      <Shell />
+      <PaletteDragProvider>
+        <Shell />
+      </PaletteDragProvider>
     </ReactFlowProvider>
   );
 }

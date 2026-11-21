@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import type { Awareness } from "y-protocols/awareness";
 import type { WebsocketProvider } from "y-websocket";
 import type * as Y from "yjs";
+import { createDefsStore, type DefsStore } from "../../doc/defsStore";
 import { createFlowStore, type FlowStore } from "../../doc/flowStore";
 import { createBoardUndoManager, createGestureController, type GestureController } from "../../doc/undo";
 import type { AwarenessState } from "../../presence/awarenessState";
@@ -18,6 +19,8 @@ import { loadIdentity, sessionStorageOrNull } from "../../presence/identity";
 export type Board = {
   doc: Y.Doc;
   store: FlowStore;
+  /** The board's valid component definitions; read through useComponentDefs / useComponentDef. */
+  defs: DefsStore;
   undo: Y.UndoManager | null;
   provider: WebsocketProvider | null;
   awareness: Awareness | null;
@@ -26,9 +29,9 @@ export type Board = {
 const BoardContext = createContext<Board | null>(null);
 
 /**
- * Owns the flow store + undo manager for one Y.Doc.
- * - The flow store is safe to create during render: it attaches doc observers
- *   only while it has subscribers, so an abandoned render leaks nothing.
+ * Owns the flow store, defs store + undo manager for one Y.Doc.
+ * - The flow and defs stores are safe to create during render: they attach doc
+ *   observers only while they have subscribers, so an abandoned render leaks nothing.
  * - The undo manager registers doc listeners, so it lives in an effect and is
  *   destroyed on unmount / doc change.
  */
@@ -41,18 +44,20 @@ export function BoardProvider({
   provider?: WebsocketProvider | null;
   children: ReactNode;
 }) {
-  // Service object only (never nodes/edges), keyed by doc; lazy init so it is created once per doc.
-  const [storeState, setStoreState] = useState(() => ({ doc, store: createFlowStore(doc) }));
-  let store = storeState.store;
+  // Service objects only (never nodes/edges), keyed by doc; lazy init so they are created once per doc.
+  const [storeState, setStoreState] = useState(() => createStores(doc));
+  let { store, defs } = storeState;
   if (storeState.doc !== doc) {
-    // Doc changed: replace the store during render (safe: observers attach lazily on subscribe).
-    store = createFlowStore(doc);
-    setStoreState({ doc, store });
+    // Doc changed: replace the stores during render (safe: observers attach lazily on subscribe).
+    const next = createStores(doc);
+    ({ store, defs } = next);
+    setStoreState(next);
   }
   // Service object only (never nodes/edges); set from the effect that owns it.
   const [undoState, setUndoState] = useState<{ doc: Y.Doc; undo: Y.UndoManager } | null>(null);
 
   useEffect(() => () => store.destroy(), [store]);
+  useEffect(() => () => defs.destroy(), [defs]);
 
   useEffect(() => {
     const undo = createBoardUndoManager(doc);
@@ -71,11 +76,28 @@ export function BoardProvider({
   }, [awareness]);
 
   const undo = undoState?.doc === doc ? undoState.undo : null;
+  const gestures = useMemo(() => createGestureController(undo, store.flush), [undo, store]);
+  // Unmount, or the undo manager being replaced/destroyed: never leave a drag's suspended capture timeout behind.
+  useEffect(() => () => gestures.dispose(), [gestures]);
   const board = useMemo<Board>(
-    () => ({ doc, store, undo, provider, awareness, ...createGestureController(undo, store.flush) }),
-    [doc, store, undo, provider, awareness],
+    () => ({
+      doc,
+      store,
+      defs,
+      undo,
+      provider,
+      awareness,
+      endGesture: gestures.endGesture,
+      beginContinuousGesture: gestures.beginContinuousGesture,
+      endContinuousGesture: gestures.endContinuousGesture,
+    }),
+    [doc, store, defs, undo, provider, awareness, gestures],
   );
   return <BoardContext.Provider value={board}>{children}</BoardContext.Provider>;
+}
+
+function createStores(doc: Y.Doc) {
+  return { doc, store: createFlowStore(doc), defs: createDefsStore(doc) };
 }
 
 export function useBoard(): Board {

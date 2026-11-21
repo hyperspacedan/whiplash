@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, typ
 import { countInstances, duplicateComponentDef, removeComponentDef } from "../../doc/componentDefs";
 import { customKind, type ComponentDef } from "../../domain/componentDefs";
 import { DrawingSvg } from "../../drawing/DrawingSvg";
+import { useComponentDef } from "../../hooks/useComponentDefs";
 import { DeleteDefConfirm, type DeleteDefTarget } from "../custom/DeleteDefConfirm";
 import { isolateKey } from "../custom/isolateKey";
 import { useBoard } from "../editor/BoardContext";
@@ -163,6 +164,17 @@ export function CustomSection({ defs, empty, handlers, onNewCustom, onEditDef }:
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<DeleteDefTarget | null>(null);
 
+  // A peer deleted the def under the open confirm: cancel it, keeping focus in the section (the item is gone).
+  const pendingDef = useComponentDef(pendingDelete?.defId ?? null);
+  const orphaned = pendingDelete !== null && pendingDef === null;
+  useEffect(() => {
+    if (!orphaned) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reacting to an external (Y.Doc) change
+    setPendingDelete(null);
+    const id = requestAnimationFrame(() => sectionRef.current?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(id);
+  }, [orphaned]);
+
   const remove = (defId: string) => {
     endGesture();
     removeComponentDef(doc, defId); // one transaction: def and instance conversion undo together
@@ -178,9 +190,8 @@ export function CustomSection({ defs, empty, handlers, onNewCustom, onEditDef }:
       duplicateComponentDef(doc, def.id);
       endGesture();
     } else {
-      const count = countInstances(doc, def.id);
-      if (count > 0) {
-        setPendingDelete({ defId: def.id, name: def.name, count });
+      if (countInstances(doc, def.id) > 0) {
+        setPendingDelete({ defId: def.id, name: def.name });
       } else {
         remove(def.id);
         // The item (and the focused trigger) is gone: keep focus in the section.

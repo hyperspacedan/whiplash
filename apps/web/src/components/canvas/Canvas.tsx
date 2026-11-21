@@ -12,7 +12,6 @@ import {
   type OnBeforeDelete,
   type OnNodeDrag,
   type OnSelectionChangeParams,
-  type SelectionDragHandler,
 } from "@xyflow/react";
 import { useCallback, useState } from "react";
 import type { FlowNode } from "../../doc/flowStore";
@@ -63,6 +62,8 @@ export function Canvas() {
     [store],
   );
   // A drag is one continuous gesture: one undo step however long the pointer pauses.
+  // React Flow fires onNodeDragStart/Stop for every drag, a selection-rectangle drag included (where it
+  // also fires onSelectionDragStart/Stop), so the node callbacks are the single start/stop path.
   const onDragStart = useCallback(() => beginContinuousGesture(), [beginContinuousGesture]);
   // Re-parent each dragged node by where its centre landed (groups never move between parents).
   const finishDrag = useCallback(
@@ -87,8 +88,7 @@ export function Canvas() {
     },
     [doc, store, getInternalNode, endContinuousGesture],
   );
-  const onNodeDragStop = useCallback<OnNodeDrag<FlowNode>>((_e, _n, dragged) => finishDrag(dragged), [finishDrag]);
-  const onSelectionDragStop = useCallback<SelectionDragHandler<FlowNode>>((_e, dragged) => finishDrag(dragged), [finishDrag]);
+  const onDragStop = useCallback<OnNodeDrag<FlowNode>>((_e, _n, dragged) => finishDrag(dragged), [finishDrag]);
 
   // React Flow's delete cascades to the children of a deleted group; keep only
   // what the user selected (children survive, freed in place by removeNodes).
@@ -133,9 +133,7 @@ export function Canvas() {
         onDelete={onDelete}
         onConnect={onConnect}
         onNodeDragStart={onDragStart}
-        onNodeDragStop={onNodeDragStop}
-        onSelectionDragStart={onDragStart}
-        onSelectionDragStop={onSelectionDragStop}
+        onNodeDragStop={onDragStop}
         onConnectStart={onConnectStart}
         onConnectEnd={onConnectEnd}
         onSelectionChange={onSelectionChange}

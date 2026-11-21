@@ -7,7 +7,7 @@ import { getDefsMap, removeComponentDef, saveComponentDef } from "./componentDef
 import { createFlowStore } from "./flowStore";
 import { addNode, moveNode } from "./nodes";
 import { docToTopology, loadTopology } from "./topology";
-import { createBoardUndoManager, createGestureController, UNDO_TRACKED_ORIGINS } from "./undo";
+import { CAPTURE_TIMEOUT_MS, createBoardUndoManager, createGestureController, UNDO_TRACKED_ORIGINS } from "./undo";
 
 describe("undo manager", () => {
   beforeEach(() => vi.useFakeTimers());
@@ -168,6 +168,30 @@ describe("gesture controller", () => {
       um?.destroy();
     }
     expect(flush).toHaveBeenCalledTimes(6);
+  });
+
+  it("endGesture after an unfinished continuous gesture restores the capture timeout", () => {
+    const um = createBoardUndoManager(new Y.Doc());
+    const g = createGestureController(um);
+    g.beginContinuousGesture();
+    g.endGesture(); // the drag was aborted: no endContinuousGesture
+    expect(um.captureTimeout).toBe(CAPTURE_TIMEOUT_MS);
+  });
+
+  it("a new controller on a manager left mid-gesture starts with the normal capture timeout", () => {
+    const um = createBoardUndoManager(new Y.Doc());
+    createGestureController(um).beginContinuousGesture();
+    createGestureController(um);
+    expect(um.captureTimeout).toBe(CAPTURE_TIMEOUT_MS);
+  });
+
+  it("disposing a controller mid-gesture (unmount / manager destroy) leaves no suspended timeout", () => {
+    const um = createBoardUndoManager(new Y.Doc());
+    const g = createGestureController(um);
+    g.beginContinuousGesture();
+    g.dispose();
+    um.destroy();
+    expect(um.captureTimeout).toBe(CAPTURE_TIMEOUT_MS);
   });
 
   it("works with a null manager", () => {
