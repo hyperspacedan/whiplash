@@ -9,9 +9,16 @@ export const MAX_DRAWING_BYTES = 20480;
 
 const coord = z.number().min(0).max(100);
 
+/**
+ * Largest seed. The renderer passes roughjs `seed + 1`, which roughjs runs
+ * through `Math.imul` (32-bit): keeping it within the positive int32 range
+ * means it can never wrap to 0, where roughjs falls back to Math.random.
+ */
+export const MAX_SEED = 2 ** 31 - 2;
+
 const base = {
   id: ELEMENT_ID,
-  seed: z.number().int().min(0),
+  seed: z.number().int().min(0).max(MAX_SEED),
   stroke: z.enum(STROKE_COLORS),
   width: z.enum(["thin", "bold"]),
 };
@@ -30,10 +37,15 @@ export const ShapeSchema = z.discriminatedUnion("type", [
 ]);
 export type Shape = z.infer<typeof ShapeSchema>;
 
+/** Size of a drawing as the 20 KB limit measures it: UTF-8 bytes of its JSON. */
+export function drawingBytes(shapes: readonly unknown[]): number {
+  return new TextEncoder().encode(JSON.stringify(shapes)).length;
+}
+
 export const DrawingSchema = z
   .array(ShapeSchema)
   .max(MAX_SHAPES)
-  .refine((d) => new TextEncoder().encode(JSON.stringify(d)).length <= MAX_DRAWING_BYTES, {
+  .refine((d) => drawingBytes(d) <= MAX_DRAWING_BYTES, {
     message: "drawing is too large (max 20 KB)",
   });
 export type Drawing = z.infer<typeof DrawingSchema>;

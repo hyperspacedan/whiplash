@@ -1,5 +1,5 @@
 import { nanoid } from "nanoid";
-import { MAX_SHAPES, type Shape, type StrokeColor } from "@/domain/shapes";
+import { drawingBytes, MAX_DRAWING_BYTES, MAX_SEED, MAX_SHAPES, type Shape, type StrokeColor } from "@/domain/shapes";
 
 /**
  * Drawing-pad state machine. Pure apart from new shape ids/seeds, so the pad's
@@ -12,7 +12,8 @@ export type Handle = "nw" | "ne" | "sw" | "se";
 export type Point = { x: number; y: number };
 
 type Gesture =
-  | { kind: "draw"; origin: Point }
+  /** `before` is set once a long pen stroke has been split, so the whole stroke stays one undo step. */
+  | { kind: "draw"; origin: Point; before?: Shape[] }
   | { kind: "move"; last: Point; before: Shape[] }
   | { kind: "resize"; handle: Handle; before: Shape[] };
 
@@ -49,6 +50,8 @@ export type PadAction =
 
 const MAX_HISTORY = 100;
 const MAX_PEN_POINTS = 500;
+/** Pen points closer than this (box units) to the previous kept point are dropped, to save drawing bytes. */
+const MIN_PEN_STEP = 0.75;
 const MAX_TEXT = 40;
 /** Shapes smaller than this (in box units) on both axes are discarded as accidental clicks. */
 const MIN_SIZE = 1;
@@ -75,7 +78,7 @@ export function initialPadState(shapes: Shape[] = []): PadState {
 const clamp = (n: number, lo = 0, hi = 100) => Math.min(hi, Math.max(lo, n));
 const round = (n: number) => Math.round(n * 100) / 100;
 const clampPoint = (p: Point): Point => ({ x: round(clamp(p.x)), y: round(clamp(p.y)) });
-const newSeed = () => Math.floor(Math.random() * 2 ** 31);
+const newSeed = () => Math.floor(Math.random() * (MAX_SEED + 1));
 
 export type Bounds = { minX: number; minY: number; maxX: number; maxY: number };
 
@@ -229,8 +232,9 @@ function extendDraft(d: Shape, origin: Point, p: Point): Shape {
     case "arrow":
       return { ...d, x2: p.x, y2: p.y };
     case "pen": {
+      // A full stroke (MAX_PEN_POINTS) is split by the "drag" handler before it gets here.
       const last = d.points[d.points.length - 1];
-      if (d.points.length >= MAX_PEN_POINTS || (last[0] === p.x && last[1] === p.y)) return d;
+      if (d.points.length >= MAX_PEN_POINTS || Math.hypot(p.x - last[0], p.y - last[1]) < MIN_PEN_STEP) return d;
       return { ...d, points: [...d.points, [p.x, p.y]] };
     }
     default:
@@ -252,6 +256,20 @@ function isDegenerate(d: Shape): boolean {
     default:
       return false;
   }
+}
+
+/**
+ * A pen draft is full: move it into `shapes` and carry on in a new pen shape
+ * that starts where it ended. No history entry yet; "end" commits the whole
+ * stroke against the shapes from before it began. At the shape limit the
+ * stroke stops growing and flags `limitReached`.
+ */
+function continuePen(state: PadState, g: Extract<Gesture, { kind: "draw" }>, d: Extract<Shape, { type: "pen" }>, p: Point): PadState {
+  const last = d.points[d.points.length - 1];
+  if (Math.hypot(p.x - last[0], p.y - last[1]) < MIN_PEN_STEP) return state;
+  if (state.shapes.length >= MAX_SHAPES) return state.limitReached ? state : { ...state, limitReached: true };
+  const next: Shape = { ...d, id: nanoid(), seed: newSeed(), points: [last, [p.x, p.y]] };
+  return { ...state, shapes: [...state.shapes, d], draft: next, gesture: { ...g, before: g.before ?? state.shapes } };
 }
 
 /** Commit a new shapes array as one undo step. */
@@ -278,6 +296,22 @@ function restyle(s: Shape, a: Extract<PadAction, { type: "setStyle" }>): Shape {
 
 const sameStyle = (a: Shape, b: Shape) =>
   a.stroke === b.stroke && a.width === b.width && ("fill" in a ? a.fill : null) === ("fill" in b ? b.fill : null);
+
+/** Share of the 20 KB budget at which the pad's usage readout turns to a warning. */
+const BYTES_WARN_RATIO = 0.9;
+
+/**
+ * The pad's usage readout, e.g. "12/200 · 14.2/20 KB". Bytes use the same
+ * measure as DrawingSchema and include the shape being drawn, so the budget
+ * is visible before Save rejects it.
+ */
+export function padUsage(state: PadState): { text: string; warn: boolean } {
+  const bytes = drawingBytes(state.draft ? [...state.shapes, state.draft] : state.shapes);
+  const kb = (n: number) => (n / 1024).toFixed(1).replace(/\.0$/, "");
+  const warn = state.limitReached || bytes >= MAX_DRAWING_BYTES * BYTES_WARN_RATIO;
+  const shapes = state.limitReached ? `Shape limit reached (${MAX_SHAPES})` : `${state.shapes.length}/${MAX_SHAPES}`;
+  return { text: `${shapes} · ${kb(bytes)}/${kb(MAX_DRAWING_BYTES)} KB`, warn };
+}
 
 export function padReducer(state: PadState, action: PadAction): PadState {
   switch (action.type) {
@@ -323,7 +357,12 @@ export function padReducer(state: PadState, action: PadAction): PadState {
       const g = state.gesture;
       if (!g) return state;
       const p = clampPoint(action.point);
-      if (g.kind === "draw") return state.draft ? { ...state, draft: extendDraft(state.draft, g.origin, p) } : state;
+      if (g.kind === "draw") {
+        const d = state.draft;
+        if (!d) return state;
+        if (d.type === "pen" && d.points.length >= MAX_PEN_POINTS) return continuePen(state, g, d, p);
+        return { ...state, draft: extendDraft(d, g.origin, p) };
+      }
       if (g.kind === "move") {
         return { ...state, shapes: mapSelected(state, (s) => translate(s, p.x - g.last.x, p.y - g.last.y)), gesture: { ...g, last: p } };
       }
@@ -337,10 +376,12 @@ export function padReducer(state: PadState, action: PadAction): PadState {
       if (!g) return state;
       const done = { ...state, gesture: null, draft: null };
       if (g.kind === "draw") {
+        // A split pen stroke already put its earlier pieces in `shapes`: commit them against `g.before`.
+        const settle = (s: PadState) => (g.before ? commit(s, s.shapes, g.before) : s);
         const d = state.draft;
-        if (!d || isDegenerate(d)) return done;
-        if (state.shapes.length >= MAX_SHAPES) return { ...done, limitReached: true };
-        return commit(done, [...state.shapes, d]);
+        if (!d || isDegenerate(d)) return settle(done);
+        if (state.shapes.length >= MAX_SHAPES) return { ...settle(done), limitReached: true };
+        return commit(done, [...state.shapes, d], g.before);
       }
       return done.shapes === g.before ? done : commit(done, done.shapes, g.before);
     }

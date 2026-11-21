@@ -17,12 +17,13 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useRef, useState, type Dispatch, type KeyboardEvent, type PointerEvent } from "react";
-import { MAX_SHAPES, STROKE_COLORS } from "@/domain/shapes";
+import { STROKE_COLORS } from "@/domain/shapes";
 import { ShapeLayer } from "@/drawing/DrawingSvg";
 import { isolateKey } from "./isolateKey";
 import {
   handlePoints,
   isResizable,
+  padUsage,
   shapeBounds,
   TEXT_SIZE,
   type PadAction,
@@ -68,6 +69,7 @@ export function DrawingPad({ state, dispatch }: { state: PadState; dispatch: Dis
   const svgRef = useRef<SVGSVGElement>(null);
   const [text, setText] = useState<TextDraft | null>(null);
   const textSettled = useRef(false);
+  const usage = padUsage(state);
 
   const toBox = (e: { clientX: number; clientY: number }): Point => {
     const r = svgRef.current!.getBoundingClientRect();
@@ -271,7 +273,7 @@ export function DrawingPad({ state, dispatch }: { state: PadState; dispatch: Dis
         )}
       </div>
 
-      <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1">
         <button type="button" data-testid="pad-undo" className={TEXT_BTN} disabled={state.past.length === 0} onClick={() => dispatch({ type: "undo" })}>
           <Undo2 size={14} aria-hidden /> Undo
         </button>
@@ -284,8 +286,8 @@ export function DrawingPad({ state, dispatch }: { state: PadState; dispatch: Dis
         <button type="button" data-testid="pad-delete" className={TEXT_BTN} disabled={!selected} onClick={() => dispatch({ type: "deleteSelected" })}>
           <Trash2 size={14} aria-hidden /> Delete
         </button>
-        <span role="status" className={`ml-auto font-mono text-[11px] ${state.limitReached ? "text-danger" : "text-muted"}`}>
-          {state.limitReached ? `Shape limit reached (${MAX_SHAPES})` : `${state.shapes.length}/${MAX_SHAPES}`}
+        <span role="status" data-testid="pad-usage" className={`ml-auto font-mono text-[11px] whitespace-nowrap ${usage.warn ? "text-danger" : "text-muted"}`}>
+          {usage.text}
         </span>
       </div>
     </div>

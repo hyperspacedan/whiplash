@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { DrawingSchema, MAX_SHAPES, type Shape } from "@/domain/shapes";
-import { initialPadState, padReducer, type PadAction, type PadState } from "./padReducer";
+import { describe, expect, it, vi } from "vitest";
+import { DrawingSchema, drawingBytes, MAX_DRAWING_BYTES, MAX_SHAPES, type Shape } from "@/domain/shapes";
+import { initialPadState, padReducer, padUsage, type PadAction, type PadState } from "./padReducer";
 
 const run = (state: PadState, ...actions: PadAction[]) => actions.reduce(padReducer, state);
 
@@ -44,6 +44,93 @@ describe("padReducer", () => {
     expect(pen.type).toBe("pen");
     expect(pen.points).toHaveLength(6);
     expect(DrawingSchema.safeParse(s.shapes).success).toBe(true);
+  });
+
+  it("drops pen points closer than 0.75 box units to the previous kept point", () => {
+    const s = run(
+      initialPadState(),
+      { type: "setTool", tool: "pen" },
+      { type: "begin", point: { x: 10, y: 10 } },
+      { type: "drag", point: { x: 10.3, y: 10 } },
+      { type: "drag", point: { x: 10.5, y: 10.4 } },
+      { type: "drag", point: { x: 11, y: 10 } },
+      { type: "drag", point: { x: 11.5, y: 10 } },
+      { type: "drag", point: { x: 11.75, y: 10 } },
+      { type: "end" },
+    );
+    expect((s.shapes[0] as Extract<Shape, { type: "pen" }>).points).toEqual([
+      [10, 10],
+      [11, 10],
+      [11.75, 10],
+    ]);
+  });
+
+  /** A pen stroke of `n` drags, each far enough from the last to be kept. */
+  function longStroke(state: PadState, n: number): PadState {
+    let s = run(state, { type: "setTool", tool: "pen" }, { type: "begin", point: { x: 10, y: 0 } });
+    for (let i = 1; i <= n; i++) s = padReducer(s, { type: "drag", point: { x: i % 2 ? 20 : 10, y: (i * 0.15) % 100 } });
+    return padReducer(s, { type: "end" });
+  }
+
+  it("a stroke past 500 points continues as a new pen shape, in one undo step", () => {
+    const s = longStroke(initialPadState(), 700);
+    expect(s.shapes).toHaveLength(2);
+    const [a, b] = s.shapes as Extract<Shape, { type: "pen" }>[];
+    expect(a.points).toHaveLength(500);
+    expect(b.points[0]).toEqual(a.points[499]);
+    expect(a.points.length + b.points.length - 1).toBe(701);
+    expect(b.id).not.toBe(a.id);
+    expect(DrawingSchema.safeParse(s.shapes).success).toBe(true);
+    expect(s.past).toHaveLength(1);
+    expect(padReducer(s, { type: "undo" }).shapes).toHaveLength(0);
+  });
+
+  it("a stroke that hits 500 points at the shape limit stops cleanly and keeps what fits", () => {
+    let s = initialPadState();
+    for (let i = 0; i < MAX_SHAPES - 1; i++) s = drawRect(s, [1, 1], [5, 5]);
+    s = longStroke(s, 1100);
+    expect(s.shapes).toHaveLength(MAX_SHAPES);
+    expect(s.limitReached).toBe(true);
+    expect(s.draft).toBeNull();
+    expect(s.gesture).toBeNull();
+    expect((s.shapes[MAX_SHAPES - 1] as Extract<Shape, { type: "pen" }>).points).toHaveLength(500);
+    expect(padReducer(s, { type: "undo" }).shapes).toHaveLength(MAX_SHAPES - 1);
+  });
+
+  it("padUsage reports shapes and bytes, warning near the 20 KB cap", () => {
+    expect(padUsage(initialPadState())).toEqual({ text: "0/200 · 0/20 KB", warn: false });
+    const one = drawRect(initialPadState(), [10, 10], [40, 30]);
+    const bytes = drawingBytes(one.shapes);
+    expect(padUsage(one)).toEqual({ text: `1/200 · ${(bytes / 1024).toFixed(1)}/20 KB`, warn: false });
+
+    // The shape being drawn counts too.
+    const drawing = run(one, { type: "setTool", tool: "pen" }, { type: "begin", point: { x: 0, y: 0 } }, { type: "drag", point: { x: 50, y: 50 } });
+    expect(drawingBytes([...drawing.shapes, drawing.draft!])).toBeGreaterThan(bytes);
+    expect(padUsage(drawing).text).toBe(`1/200 · ${(drawingBytes([...drawing.shapes, drawing.draft!]) / 1024).toFixed(1)}/20 KB`);
+
+    let big = initialPadState();
+    while (drawingBytes(big.shapes) < 0.9 * MAX_DRAWING_BYTES) big = longStroke(big, 20);
+    expect(DrawingSchema.safeParse(big.shapes).success).toBe(true);
+    expect(padUsage(big).warn).toBe(true);
+  });
+
+  it("padUsage shows the shape-limit message as a warning", () => {
+    let s = initialPadState();
+    for (let i = 0; i <= MAX_SHAPES; i++) s = drawRect(s, [1, 1], [5, 5]);
+    expect(s.limitReached).toBe(true);
+    expect(padUsage(s).text.startsWith("Shape limit reached (200) · ")).toBe(true);
+    expect(padUsage(s).warn).toBe(true);
+  });
+
+  it("new shapes get seeds within the schema bound, even at Math.random's maximum", () => {
+    const spy = vi.spyOn(Math, "random").mockReturnValue(1 - Number.EPSILON);
+    try {
+      const s = drawRect(initialPadState(), [10, 10], [40, 30]);
+      expect(rect(s).seed).toBe(2 ** 31 - 2);
+      expect(DrawingSchema.safeParse(s.shapes).success).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("discards a zero-size rect", () => {
