@@ -91,5 +91,6 @@ test("an oversized drawing is rejected and the board is unchanged", async ({ pag
   await expect(toast).toContainText("Import failed");
   await expect(toast).toContainText("componentDefs.0.drawing");
   await expect(nodes(page)).toHaveCount(1);
+  await expect(page.locator("[data-testid=node][data-kind=apiGateway]")).toHaveCount(1);
   await expect(page.locator('[data-testid^="palette-item-custom:"]')).toHaveCount(0);
 });

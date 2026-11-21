@@ -42,12 +42,16 @@ test("create: draws an icon and adds the component to the palette's This board s
   await page.getByTestId("custom-description").fill("Sharded MySQL; 4 shards, vtgate routing");
   await page.getByTestId("custom-acts-like").selectOption("database");
 
+  const usage = page.getByTestId("pad-usage");
+  await expect(usage).toHaveText("0/200 · 0/20 KB");
   await page.getByTestId("pad-tool-rect").click();
   await drawOnPad(page, [0.2, 0.2], [0.7, 0.6]);
   await page.getByTestId("pad-tool-pen").click();
   await page.getByTestId("pad-color-blue").click();
   await drawOnPad(page, [0.15, 0.8], [0.85, 0.75]);
   await expect(page.getByTestId("custom-preview").locator("svg path")).not.toHaveCount(0);
+  await expect(usage).toHaveText(/^2\/200 · \d+(\.\d)?\/20 KB$/);
+  await expect(usage).not.toHaveClass(/text-danger/);
 
   await page.getByTestId("custom-save").click();
   await expect(page.getByTestId("custom-dialog")).toHaveCount(0);
@@ -85,7 +89,7 @@ test("cancel writes nothing: Escape and the Cancel button", async ({ page }) => 
     else await page.getByTestId("custom-cancel").click();
     await expect(page.getByTestId("custom-dialog")).toHaveCount(0);
     await expect(customItems(page)).toHaveCount(0);
-    await expect(customItems(page)).toHaveCount(0);
+    await expect(page.getByTestId("palette-custom-new")).toBeVisible();
     await expect(page.getByTestId("topbar-undo")).toBeDisabled();
   }
   // Reopening starts from a blank form.
