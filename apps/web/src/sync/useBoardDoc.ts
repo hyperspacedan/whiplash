@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useState, useSyncExt
 import { WebsocketProvider } from "y-websocket";
 import * as Y from "yjs";
 import { nextStatus, type ConnectionStatus, type ProviderStatusEvent } from "./connectionStatus";
+import { shouldReconnect } from "./reconnect";
 
 type StatusStore = {
   get: () => ConnectionStatus;
@@ -79,7 +80,10 @@ export function useBoardDoc(
     const doc = new Y.Doc();
     // Constructed unconnected so a failing connect() can be cleaned up: the
     // constructor already registers doc/awareness listeners and intervals.
-    let provider: WebsocketProvider | null = new WebsocketProvider(wsUrl, roomId, doc, { connect: false });
+    let provider: WebsocketProvider | null = new WebsocketProvider(wsUrl, roomId, doc, {
+      connect: false,
+      shouldReconnect: (e) => shouldReconnect(e.code),
+    });
     let status = OFFLINE_STORE;
     try {
       // Throws synchronously (via `new WebSocket`) for a malformed URL; the board still works locally.
