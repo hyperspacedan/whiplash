@@ -11,7 +11,10 @@ console.log(`ws-server listening on ${server.port}`);
 
 let stopping = false;
 async function shutdown(): Promise<void> {
-  if (stopping) return;
+  if (stopping) {
+    // A second signal means "stop now", without waiting for clients.
+    process.exit(1);
+  }
   stopping = true;
   await server.close();
   process.exit(0);

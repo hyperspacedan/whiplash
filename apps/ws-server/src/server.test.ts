@@ -1,3 +1,4 @@
+import net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import * as Y from "yjs";
@@ -12,8 +13,11 @@ const servers = new Set<WsServer>();
 const providers = new Set<WebsocketProvider>();
 const sockets = new Set<WebSocket>();
 const localAwareness = new Set<Awareness>();
+const netSockets = new Set<net.Socket>();
 
 afterEach(async () => {
+  for (const s of netSockets) s.destroy();
+  netSockets.clear();
   for (const p of providers) {
     p.destroy();
     p.doc.destroy();
@@ -30,9 +34,46 @@ afterEach(async () => {
 async function startServer(
   opts: Partial<Parameters<typeof createWsServer>[0]> = {},
 ): Promise<WsServer> {
-  const server = await createWsServer({ port: 0, ...opts });
+  const server = await createWsServer({ port: 0, log: () => {}, ...opts });
   servers.add(server);
   return server;
+}
+
+/**
+ * Sends a raw WebSocket upgrade request with the given request target over a
+ * plain TCP socket, and collects every byte the server sends back. The socket
+ * never answers a close frame.
+ */
+function rawHandshake(
+  port: number,
+  target: string,
+): { socket: net.Socket; received: () => Buffer; ended: Promise<void> } {
+  const chunks: Buffer[] = [];
+  const socket = net.connect(port, "127.0.0.1", () => {
+    socket.write(
+      `GET ${target} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\n` +
+        `Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n` +
+        `Sec-WebSocket-Version: 13\r\n\r\n`,
+    );
+  });
+  netSockets.add(socket);
+  socket.on("data", (d) => chunks.push(d));
+  socket.on("error", () => {});
+  const ended = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+  return { socket, received: () => Buffer.concat(chunks), ended };
+}
+
+/** The close code of the first frame after the HTTP response head, if it is a close frame. */
+function closeCodeAfterHandshake(bytes: Buffer): number | null {
+  const headEnd = bytes.indexOf("\r\n\r\n");
+  if (headEnd < 0) return null;
+  const frame = bytes.subarray(headEnd + 4);
+  if (frame.length < 4 || frame[0] !== 0x88) return null;
+  return frame.readUInt16BE(2);
+}
+
+function timerCount(): number {
+  return process.getActiveResourcesInfo().filter((r) => r === "Timeout").length;
 }
 
 async function stopServer(server: WsServer): Promise<void> {
@@ -251,6 +292,33 @@ describe("robustness", () => {
     expect(rooms.size).toBe(0);
   });
 
+  it("survives an unparseable request target and closes it with 4400", async () => {
+    const { port, rooms } = await startServer();
+    const raw = rawHandshake(port, "http://[");
+    await waitFor(() => closeCodeAfterHandshake(raw.received()) !== null);
+
+    expect(raw.received().toString("latin1")).toMatch(/^HTTP\/1\.1 101 /);
+    expect(closeCodeAfterHandshake(raw.received())).toBe(4400);
+    expect(rooms.size).toBe(0);
+    const health = await fetch(`http://localhost:${port}/health`);
+    expect(await health.text()).toBe("ok");
+  });
+
+  it("logs the room and reason, never the bytes, when it closes a client", async () => {
+    const lines: string[] = [];
+    const { port } = await startServer({ log: (line) => lines.push(line) });
+    const raw = rawClient(port, "/r-log");
+    await opened(raw);
+    const rawClosed = closed(raw);
+    raw.send(new Uint8Array([255, 1, 2]));
+    expect(await rawClosed).toBe(1003);
+
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("r-log");
+    expect(lines[0]).toContain("Unknown message type");
+    expect(lines[0]).not.toMatch(/255,\s*1,\s*2|ff0102/i);
+  });
+
   it("closes a client that sends garbage with 1003 and keeps the room syncing", async () => {
     const { port } = await startServer();
     const a = connect(port, "r-garbage");
@@ -278,6 +346,45 @@ describe("robustness", () => {
 
     const health = await fetch(`http://localhost:${port}/health`);
     expect(await health.text()).toBe("ok");
+  });
+});
+
+describe("shutdown", () => {
+  it("rejects connections that arrive mid-close, and close() still resolves", async () => {
+    const server = await startServer();
+    // Completes the handshake but never answers the close frame, which
+    // holds close() in its grace window.
+    const stubborn = rawHandshake(server.port, "/r-close");
+    await waitFor(() => server.rooms.size === 1);
+
+    let resolved = false;
+    const closing = server.close().then(() => {
+      resolved = true;
+    });
+    await new Promise((r) => setTimeout(r, 100));
+
+    const late = rawClient(server.port, "/r-close");
+    const lateOutcome = await new Promise<string>((resolve) => {
+      late.once("open", () => resolve("open"));
+      late.once("error", () => resolve("rejected"));
+    });
+    expect(lateOutcome).toBe("rejected");
+
+    await closing;
+    expect(resolved).toBe(true);
+    expect(server.rooms.size).toBe(0);
+    await stubborn.ended;
+  });
+
+  it("leaks no timers when listen fails", async () => {
+    const taken = await startServer();
+    const before = timerCount();
+
+    await expect(
+      createWsServer({ port: taken.port, log: () => {} }),
+    ).rejects.toMatchObject({ code: "EADDRINUSE" });
+
+    expect(timerCount()).toBe(before);
   });
 });
 

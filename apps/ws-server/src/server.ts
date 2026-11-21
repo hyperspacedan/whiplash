@@ -15,6 +15,8 @@ export const MAX_PAYLOAD = 5 * 1024 * 1024;
 export const HEARTBEAT_MS = 30_000;
 /** How long close() waits for a client's close handshake before terminating it. */
 const CLOSE_GRACE_MS = 1000;
+/** Longest error reason written to the log. */
+const MAX_REASON_LENGTH = 200;
 
 export const CLOSE_INVALID_ROOM = 4400;
 export const CLOSE_UNSUPPORTED = 1003;
@@ -25,6 +27,8 @@ export interface WsServerOptions {
   port: number;
   roomIdleMs?: number;
   heartbeatMs?: number;
+  /** Receives one short line per rejected message. Defaults to console.warn. */
+  log?: (line: string) => void;
 }
 
 export interface WsServer {
@@ -39,15 +43,33 @@ function toBytes(data: RawData): Uint8Array {
   return data;
 }
 
+/** The room named by an upgrade request's target, or null if there is none. */
+function roomFromRequest(req: http.IncomingMessage): string | null {
+  try {
+    return parseRoomFromPath(
+      new URL(req.url ?? "/", "http://localhost").pathname,
+    );
+  } catch {
+    return null;
+  }
+}
+
+function describeError(err: unknown): string {
+  const reason = err instanceof Error ? err.message : "unknown error";
+  return reason.slice(0, MAX_REASON_LENGTH);
+}
+
 export async function createWsServer({
   port,
   roomIdleMs,
   heartbeatMs = HEARTBEAT_MS,
+  log = (line) => console.warn(line),
 }: WsServerOptions): Promise<WsServer> {
   const rooms = new RoomRegistry(roomIdleMs);
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD });
   /** Whether each connection has answered the last heartbeat ping. */
   const alive = new WeakMap<WebSocket, boolean>();
+  let closing: Promise<void> | null = null;
 
   const server = http.createServer((req, res) => {
     if (req.method === "GET" && req.url === "/health") {
@@ -60,9 +82,17 @@ export async function createWsServer({
   });
 
   server.on("upgrade", (req, socket, head) => {
-    const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
-    const roomId = parseRoomFromPath(pathname);
+    if (closing) {
+      socket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    const roomId = roomFromRequest(req);
     wss.handleUpgrade(req, socket, head, (conn) => {
+      if (closing) {
+        conn.close(CLOSE_GOING_AWAY, "server shutting down");
+        return;
+      }
       if (roomId === null) {
         conn.close(CLOSE_INVALID_ROOM, "invalid room");
         return;
@@ -84,7 +114,10 @@ export async function createWsServer({
       try {
         if (!isBinary) throw new Error("Text frames are not supported");
         handleMessage(room, conn, toBytes(data));
-      } catch {
+      } catch (err) {
+        log(
+          `ws-server: closing a connection in room ${room.id}: ${describeError(err)}`,
+        );
         conn.close(CLOSE_UNSUPPORTED, "unsupported message");
       }
     });
@@ -105,6 +138,20 @@ export async function createWsServer({
     }
   }
 
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(port, () => {
+        server.off("error", reject);
+        resolve();
+      });
+    });
+  } catch (err) {
+    wss.close();
+    rooms.destroy();
+    throw err;
+  }
+
   const heartbeat = setInterval(() => {
     for (const conn of wss.clients) {
       if (!alive.get(conn)) {
@@ -120,14 +167,6 @@ export async function createWsServer({
     }
   }, heartbeatMs);
 
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(port, () => {
-      server.off("error", reject);
-      resolve();
-    });
-  });
-
   function closeConn(conn: WebSocket): Promise<void> {
     if (conn.readyState === WebSocket.CLOSED) return Promise.resolve();
     return new Promise((resolve) => {
@@ -140,22 +179,29 @@ export async function createWsServer({
     });
   }
 
-  let closing: Promise<void> | null = null;
+  async function shutdown(): Promise<void> {
+    clearInterval(heartbeat);
+    // Stop accepting TCP connections first; the callback fires once every
+    // remaining connection has ended.
+    const httpClosed = new Promise<void>((resolve) =>
+      server.close(() => resolve()),
+    );
+    // Re-read the live set until it is empty, in case an upgrade that was
+    // already in flight completed after the first pass.
+    while (wss.clients.size > 0) {
+      await Promise.all([...wss.clients].map(closeConn));
+    }
+    await new Promise<void>((resolve) => wss.close(() => resolve()));
+    server.closeAllConnections();
+    await httpClosed;
+    rooms.destroy();
+  }
 
   return {
     port: (server.address() as AddressInfo).port,
     rooms,
     close() {
-      closing ??= (async () => {
-        clearInterval(heartbeat);
-        await Promise.all([...wss.clients].map(closeConn));
-        await new Promise<void>((resolve) => wss.close(() => resolve()));
-        await new Promise<void>((resolve) => {
-          server.close(() => resolve());
-          server.closeAllConnections();
-        });
-        rooms.destroy();
-      })();
+      closing ??= shutdown();
       return closing;
     },
   };
