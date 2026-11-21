@@ -50,6 +50,7 @@ function Shell() {
   useUndoShortcuts();
   const [customDialog, setCustomDialog] = useState<CustomDialogTarget>(null);
   const openNewCustom = useCallback(() => setCustomDialog({ defId: null }), []);
+  const editCustom = useCallback((defId: string) => setCustomDialog({ defId }), []);
   const closeCustom = useCallback(() => setCustomDialog(null), []);
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-background text-foreground">
@@ -67,7 +68,7 @@ function Shell() {
         </div>
       </header>
       <div className="flex min-h-0 flex-1">
-        <Palette />
+        <Palette onNewCustom={openNewCustom} onEditDef={editCustom} />
         <main className="relative min-w-0 flex-1">
           <Canvas />
         </main>
@@ -76,7 +77,7 @@ function Shell() {
           aria-label="Inspector"
           className="h-full w-72 flex-none overflow-y-auto border-l border-border bg-surface"
         >
-          <Inspector />
+          <Inspector onEditDef={editCustom} />
         </aside>
       </div>
       <CustomComponentDialog open={customDialog !== null} defId={customDialog?.defId ?? null} onClose={closeCustom} />

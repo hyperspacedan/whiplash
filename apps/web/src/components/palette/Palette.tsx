@@ -2,15 +2,16 @@
 
 import { Search } from "lucide-react";
 import { createPortal } from "react-dom";
-import { useDeferredValue, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { CATALOG } from "../../domain/catalog";
-import { customKind, parseCustomKind, type ComponentDef } from "../../domain/componentDefs";
+import { parseCustomKind, type ComponentDef } from "../../domain/componentDefs";
 import { DrawingSvg } from "../../drawing/DrawingSvg";
 import { useComponentDefs } from "../../hooks/useComponentDefs";
 import { useBoard } from "../editor/BoardContext";
 import { ROLE_LABELS, ROLES } from "../../domain/roles";
 import { GROUP_KIND, NOTE_KIND } from "../../domain/topology";
 import { accentStyle, getKindVisual } from "../canvas/visuals";
+import { CustomSection, ITEM_CLASS, type ItemHandlers } from "./CustomSection";
 import { useDnD, type DragGhost } from "./useDnD";
 
 type Item = { kind: string; name: string; description: string; haystack: string };
@@ -36,35 +37,6 @@ const SECTIONS: Section[] = [
     ],
   },
 ].filter((s) => s.items.length > 0);
-
-const ITEM_CLASS =
-  "group flex w-full cursor-grab touch-none items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-[13px] text-foreground transition-colors select-none hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:outline-2 focus-visible:outline-brand active:cursor-grabbing";
-
-type ItemHandlers = {
-  onPointerDown: (e: PointerEvent<HTMLElement>) => void;
-  onKeyDown: (e: KeyboardEvent<HTMLElement>) => void;
-};
-
-/** A board-scoped custom component: its hand-drawn icon and name. */
-function CustomPaletteItem({ def, onPointerDown, onKeyDown }: { def: ComponentDef } & ItemHandlers) {
-  return (
-    <li>
-      <button
-        type="button"
-        data-testid={`palette-item-${customKind(def.id)}`}
-        title={def.description || def.name}
-        onPointerDown={onPointerDown}
-        onKeyDown={onKeyDown}
-        className={ITEM_CLASS}
-      >
-        <span className="flex size-[22px] flex-none items-center justify-center rounded-md border border-border bg-surface" aria-hidden>
-          <DrawingSvg shapes={def.drawing} size={18} title={def.name} />
-        </span>
-        <span className="truncate">{def.name}</span>
-      </button>
-    </li>
-  );
-}
 
 function PaletteItem({ item, onPointerDown, onKeyDown }: { item: Item } & ItemHandlers) {
   const v = getKindVisual(item.kind);
@@ -122,8 +94,10 @@ function Ghost({ ghost, defs }: { ghost: DragGhost; defs: ComponentDef[] }) {
   );
 }
 
-/** Catalog palette: search, role-grouped items, pointer drag onto the canvas. */
-export function Palette() {
+type PaletteProps = { onNewCustom: () => void; onEditDef: (defId: string) => void };
+
+/** Palette: search, the board's custom components, role-grouped catalog items, pointer drag onto the canvas. */
+export function Palette({ onNewCustom, onEditDef }: PaletteProps) {
   const [query, setQuery] = useState("");
   const deferred = useDeferredValue(query);
   const { ghost, onPointerDown, addAtViewportCentre } = useDnD();
@@ -178,18 +152,13 @@ export function Palette() {
       </div>
 
       <nav className="min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-4">
-        {customDefs.length > 0 && (
-          <section data-testid="palette-custom-section" aria-labelledby="palette-custom" className="mt-3">
-            <h2 id="palette-custom" className="px-2 pb-1 text-[11px] font-medium tracking-wide text-muted uppercase">
-              This board
-            </h2>
-            <ul>
-              {customDefs.map((def) => (
-                <CustomPaletteItem key={def.id} def={def} {...handlers(customKind(def.id))} />
-              ))}
-            </ul>
-          </section>
-        )}
+        <CustomSection
+          defs={customDefs}
+          empty={defs.length === 0 && !deferred.trim()}
+          handlers={handlers}
+          onNewCustom={onNewCustom}
+          onEditDef={onEditDef}
+        />
         {sections.length === 0 && customDefs.length === 0 ? (
           <p className="px-2 py-6 text-center text-[13px] text-muted">No components match “{query.trim()}”.</p>
         ) : (

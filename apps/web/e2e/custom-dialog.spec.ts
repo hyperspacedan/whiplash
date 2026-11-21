@@ -31,7 +31,7 @@ async function drawOnPad(page: Page, from: [number, number], to: [number, number
 }
 
 test("create: draws an icon and adds the component to the palette's This board section", async ({ page }) => {
-  await expect(page.getByTestId("palette-custom-section")).toHaveCount(0);
+  await expect(customItems(page)).toHaveCount(0);
   await openDialog(page);
   const dialog = page.getByTestId("custom-dialog");
   await expect(dialog).toHaveAttribute("role", "dialog");
@@ -84,7 +84,7 @@ test("cancel writes nothing: Escape and the Cancel button", async ({ page }) => 
     if (close === "escape") await page.keyboard.press("Escape");
     else await page.getByTestId("custom-cancel").click();
     await expect(page.getByTestId("custom-dialog")).toHaveCount(0);
-    await expect(page.getByTestId("palette-custom-section")).toHaveCount(0);
+    await expect(customItems(page)).toHaveCount(0);
     await expect(customItems(page)).toHaveCount(0);
     await expect(page.getByTestId("topbar-undo")).toBeDisabled();
   }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CATALOG } from "../../domain/catalog";
-import { ACCENTS, formatRps, getKindVisual, ICONS } from "./visuals";
+import { ACCENTS, formatRps, getKindVisual, ICONS, visualAccent } from "./visuals";
 
 describe("canvas visuals", () => {
   it("has an icon and accent for every catalog entry", () => {
@@ -15,6 +15,13 @@ describe("canvas visuals", () => {
     expect(getKindVisual("note").name).toBe("Note");
     expect(getKindVisual("group").name).toBe("Group");
     expect(getKindVisual("nope").accent).toBe("zinc");
+  });
+
+  it("maps resolved visuals to an accent, neutral for drawings and deleted defs", () => {
+    expect(visualAccent({ type: "icon", icon: "Database", accent: "sky" })).toBe("sky");
+    expect(visualAccent({ type: "icon", icon: "Nope", accent: "nope" })).toBe("zinc");
+    expect(visualAccent({ type: "drawing", shapes: [] })).toBe("zinc");
+    expect(visualAccent({ type: "deleted" })).toBe("zinc");
   });
 
   it("formats rps compactly", () => {

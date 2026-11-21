@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import type { CSSProperties } from "react";
 import { getCatalogEntry } from "../../domain/catalog";
+import type { KindVisual as ResolvedVisual } from "../../domain/kinds";
 import { GROUP_KIND, NOTE_KIND } from "../../domain/topology";
 
 /**
@@ -89,6 +90,11 @@ export function getKindVisual(kind: string): KindVisual {
     accent: entry && ACCENTS[entry.accent] ? entry.accent : "zinc",
     name: entry?.name ?? kind,
   };
+}
+
+/** Accent token for a resolved kind visual; drawings and deleted defs use the neutral one. */
+export function visualAccent(visual: ResolvedVisual): string {
+  return visual.type === "icon" && ACCENTS[visual.accent] ? visual.accent : "zinc";
 }
 
 /** Inline custom properties consumed by the `.accent-scope` rules in globals.css. */

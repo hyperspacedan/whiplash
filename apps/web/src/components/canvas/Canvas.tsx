@@ -25,7 +25,7 @@ import { TrafficEdge } from "./edges/TrafficEdge";
 import { ComponentNode } from "./nodes/ComponentNode";
 import { GroupNode } from "./nodes/GroupNode";
 import { NoteNode } from "./nodes/NoteNode";
-import { ACCENTS, getKindVisual } from "./visuals";
+import { ACCENTS, visualAccent } from "./visuals";
 
 const nodeTypes: NodeTypes = { component: ComponentNode, note: NoteNode, group: GroupNode };
 const edgeTypes: EdgeTypes = { traffic: TrafficEdge, replication: ReplicationEdge };
@@ -37,7 +37,7 @@ const PRO_OPTIONS = { hideAttribution: false };
 function minimapColor(node: FlowNode): string {
   if (node.type === "group") return "transparent";
   if (node.type === "note") return "light-dark(#fcd34d, #a16207)";
-  const a = ACCENTS[getKindVisual(node.data.kind).accent] ?? ACCENTS.zinc;
+  const a = ACCENTS[visualAccent(node.data.visual)];
   return `light-dark(${a.light}, ${a.dark})`;
 }
 

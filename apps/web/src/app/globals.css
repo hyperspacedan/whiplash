@@ -240,6 +240,17 @@ body {
   background: color-mix(in oklab, var(--accent) 12%, var(--surface));
   border: 1px solid color-mix(in oklab, var(--accent) 22%, transparent);
 }
+/* A custom component's drawing carries its own colours: a neutral chip frames it. */
+.wl-chip-drawing {
+  background: var(--surface);
+  border-color: var(--border);
+}
+/* The component's definition was deleted: an empty, dashed chip. */
+.wl-chip-deleted {
+  color: var(--muted);
+  background: transparent;
+  border: 1px dashed var(--border-strong);
+}
 .wl-chip-sm {
   width: 24px;
   height: 24px;
