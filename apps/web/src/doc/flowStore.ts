@@ -1,6 +1,7 @@
 import type { Connection, Edge, EdgeChange, Node, NodeChange } from "@xyflow/react";
 import * as Y from "yjs";
-import { getCatalogEntry } from "../domain/catalog";
+import { CUSTOM_DELETED_KIND, customKind, parseCustomKind, type ComponentDef } from "../domain/componentDefs";
+import { resolveKind, type KindVisual, type ResolvedKind } from "../domain/kinds";
 import type { Role } from "../domain/roles";
 import { GROUP_KIND, NOTE_KIND, isConnectableKind, type EdgeKind } from "../domain/topology";
 import { getBoardMaps, type EdgeRecord, type Size, type XY } from "./board";
@@ -11,6 +12,9 @@ import { LOCAL_ORIGIN } from "./origins";
 export type FlowNodeData = {
   kind: string;
   role: Role | null;
+  /** Resolved display name of the kind (catalog name, def name, "Custom (deleted)", ...). */
+  name: string;
+  visual: KindVisual;
   label: string;
   rps: number | null;
   capacityRps: number | null;
@@ -41,14 +45,31 @@ type NodeEphemeral = {
   resizing?: { width: number; height: number };
 };
 
+const UNKNOWN_VISUAL: KindVisual = { type: "icon", icon: "Box", accent: "zinc" };
+
+/**
+ * Render-time kind resolution. A `custom:` kind whose def is gone (a peer
+ * deleted it concurrently) renders as customDeleted; nothing is written back.
+ */
+function resolveForRender(kind: string, defs: Pick<ReadonlyMap<string, ComponentDef>, "get">): ResolvedKind {
+  const r = resolveKind(kind, defs);
+  if (r) return r;
+  if (parseCustomKind(kind) !== null) return resolveKind(CUSTOM_DELETED_KIND, defs)!;
+  return { name: kind, role: null, description: "", visual: UNKNOWN_VISUAL };
+}
+
 export function createFlowStore(doc: Y.Doc): FlowStore {
-  const { nodes, edges } = getBoardMaps(doc);
+  const { nodes, edges, componentDefs } = getBoardMaps(doc);
+  // Live view: builds always resolve against the doc's current defs.
+  const defs: Pick<ReadonlyMap<string, ComponentDef>, "get"> = componentDefs;
 
   // Ephemeral per-user layer (never in the doc).
   const nodeEph = new Map<string, NodeEphemeral>();
   const edgeSel = new Set<string>();
 
   const nodeCache = new Map<string, FlowNode>();
+  /** kind -> ids of cached nodes of that kind; lets a def change find its instances without a scan. */
+  const idsByKind = new Map<string, Set<string>>();
   const edgeCache = new Map<string, FlowEdge>();
   const listeners = new Set<() => void>();
   let snapshot: FlowSnapshot = { nodes: [], edges: [] };
@@ -57,6 +78,32 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
 
   const isGroup = (n: Y.Map<unknown> | undefined) => !!n && n.get("kind") === GROUP_KIND;
 
+  function cacheNode(id: string, node: FlowNode) {
+    const prevKind = nodeCache.get(id)?.data.kind;
+    const kind = node.data.kind;
+    if (prevKind !== kind) {
+      if (prevKind !== undefined) unindex(id, prevKind);
+      let set = idsByKind.get(kind);
+      if (!set) idsByKind.set(kind, (set = new Set()));
+      set.add(id);
+    }
+    nodeCache.set(id, node);
+  }
+
+  function uncacheNode(id: string): boolean {
+    const prev = nodeCache.get(id);
+    if (!prev) return false;
+    unindex(id, prev.data.kind);
+    nodeCache.delete(id);
+    return true;
+  }
+
+  function unindex(id: string, kind: string) {
+    const set = idsByKind.get(kind);
+    set?.delete(id);
+    if (set?.size === 0) idsByKind.delete(kind);
+  }
+
   function buildNode(id: string): FlowNode | undefined {
     const n = nodes.get(id);
     if (!n) return undefined;
@@ -64,9 +111,12 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
     const rawParent = n.get("parentId") as string | null | undefined;
     const parentId = rawParent && kind !== GROUP_KIND && isGroup(nodes.get(rawParent)) ? rawParent : undefined;
     const d = ((n.get("data") as Y.Map<unknown> | undefined)?.toJSON() ?? {}) as Record<string, unknown>;
+    const resolved = resolveForRender(kind, defs);
     const data: FlowNodeData = {
       kind,
-      role: kind === NOTE_KIND || kind === GROUP_KIND ? null : (getCatalogEntry(kind)?.role ?? null),
+      role: resolved.role,
+      name: resolved.name,
+      visual: resolved.visual,
       label: (d.label as string) ?? "",
       rps: (d.rps as number | null) ?? null,
       capacityRps: (d.capacityRps as number | null) ?? null,
@@ -131,8 +181,8 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
     }
     for (const id of todo) {
       const built = buildNode(id);
-      if (built) nodeCache.set(id, built);
-      else if (nodeCache.delete(id)) nodeEph.delete(id);
+      if (built) cacheNode(id, built);
+      else if (uncacheNode(id)) nodeEph.delete(id);
       nodesDirty = true;
     }
     if (structural) edgesDirty = true;
@@ -234,6 +284,18 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
     refreshEdges(ev.keysChanged);
     flush();
   };
+  const onDefs = (ev: Y.YMapEvent<ComponentDef>) => {
+    const ids = new Set<string>();
+    for (const defId of ev.keysChanged) {
+      const kind = customKind(defId);
+      // A node whose kind changed in the same transaction (removeComponentDef) is rebuilt by onNodesDeep.
+      idsByKind.get(kind)?.forEach((id) => {
+        if (nodes.get(id)?.get("kind") === kind) ids.add(id);
+      });
+    }
+    refreshNodes(ids, false);
+    flush();
+  };
 
   // ---- Lazy doc observation ----
   // Observers attach on the first subscribe and detach after the last
@@ -249,7 +311,7 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
   function fullSync() {
     for (const id of [...nodeCache.keys()]) {
       if (!nodes.has(id)) {
-        nodeCache.delete(id);
+        uncacheNode(id);
         nodeEph.delete(id);
         nodesDirty = true;
       }
@@ -258,7 +320,7 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
       const built = buildNode(id)!;
       const prev = nodeCache.get(id);
       if (!prev || !sameJSON(prev, built)) {
-        nodeCache.set(id, built);
+        cacheNode(id, built);
         nodesDirty = true;
       }
     });
@@ -293,6 +355,7 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
     syncDetached();
     nodes.observeDeep(onNodesDeep);
     edges.observe(onEdges);
+    componentDefs.observe(onDefs);
     observing = true;
     syncedAt = null;
   }
@@ -301,6 +364,7 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
     if (!observing) return;
     nodes.unobserveDeep(onNodesDeep);
     edges.unobserve(onEdges);
+    componentDefs.unobserve(onDefs);
     observing = false;
     syncedAt = Y.snapshot(doc); // caches are in sync with the doc right now
   }

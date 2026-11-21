@@ -5,6 +5,10 @@ import { addEdge } from "./edges";
 import { createFlowStore } from "./flowStore";
 import { addNode, setNodeParent, updateNodeData } from "./nodes";
 import { docToTopology } from "./topology";
+import { removeComponentDef, saveComponentDef } from "./componentDefs";
+import { customKind } from "../domain/componentDefs";
+import type { ComponentDef } from "../domain/componentDefs";
+import type { Shape } from "../domain/shapes";
 
 function setup() {
   const doc = new Y.Doc();
@@ -240,9 +244,9 @@ describe("flowStore", () => {
     // Yjs keeps observer lists on each type's event handlers; reading them is the only
     // direct way to assert "nothing attached".
     const handlerCount = (doc: Y.Doc) => {
-      const { nodes, edges } = getBoardMaps(doc);
+      const { nodes, edges, componentDefs } = getBoardMaps(doc);
       const h = (t: unknown) => t as { _dEH: { l: unknown[] }; _eH: { l: unknown[] } };
-      return h(nodes)._dEH.l.length + h(nodes)._eH.l.length + h(edges)._dEH.l.length + h(edges)._eH.l.length;
+      return [nodes, edges, componentDefs].reduce((sum, t) => sum + h(t)._dEH.l.length + h(t)._eH.l.length, 0);
     };
 
     it("attaches no observers before the first subscribe, yet getSnapshot is correct and stable", () => {
@@ -333,5 +337,116 @@ describe("flowStore hardening", () => {
     edges.set("bad2", { id: "bad2", source: note, target: b, kind: "replication" });
     expect(store.getSnapshot().edges.map((e) => e.id)).toEqual(["ok"]);
     unsub();
+  });
+});
+
+describe("flowStore custom components", () => {
+  const RECT: Shape = { id: "s1", type: "rect", seed: 3, stroke: "ink", width: "thin", x: 5, y: 5, w: 90, h: 90, fill: false };
+  type DefInput = Omit<ComponentDef, "id"> & { id?: string };
+  const def = (over: Partial<DefInput> = {}): DefInput => ({ name: "Ledger", description: "", actsLike: "database", drawing: [RECT], ...over });
+  function saveDef(doc: Y.Doc, input: DefInput): string {
+    const r = saveComponentDef(doc, input);
+    if (!r.ok) throw new Error(r.error);
+    return r.id;
+  }
+  const byId = (store: ReturnType<typeof createFlowStore>, id: string) => store.getSnapshot().nodes.find((n) => n.id === id)!;
+
+  it("projects name, visual and role for catalog, annotation and custom kinds", () => {
+    const { doc, store } = setup();
+    const d = saveDef(doc, def({ actsLike: "queue" }));
+    const c = addNode(doc, { kind: customKind(d), position: { x: 0, y: 0 } });
+    const p = addNode(doc, { kind: "postgres", position: { x: 0, y: 0 } });
+    const n = addNode(doc, { kind: "note", position: { x: 0, y: 0 } });
+    expect(byId(store, c).data).toMatchObject({ name: "Ledger", role: "queue", visual: { type: "drawing", shapes: [RECT] } });
+    expect(byId(store, c).type).toBe("component");
+    expect(byId(store, p).data).toMatchObject({ name: "PostgreSQL", role: "database", visual: { type: "icon" } });
+    expect(byId(store, n).data).toMatchObject({ name: "Note", role: null });
+  });
+
+  for (const mode of ["subscribed", "detached"] as const) {
+    it(`editing a def rebuilds only its instances (${mode})`, () => {
+      const { doc, store } = setup();
+      if (mode === "subscribed") store.subscribe(() => {});
+      const d1 = saveDef(doc, def());
+      const d2 = saveDef(doc, def({ name: "Other" }));
+      const i1 = addNode(doc, { kind: customKind(d1), position: { x: 0, y: 0 } });
+      const i2 = addNode(doc, { kind: customKind(d1), position: { x: 0, y: 0 } });
+      const o = addNode(doc, { kind: customKind(d2), position: { x: 0, y: 0 } });
+      const p = addNode(doc, { kind: "postgres", position: { x: 0, y: 0 } });
+      const prev = new Map(store.getSnapshot().nodes.map((n) => [n.id, n]));
+
+      saveDef(doc, def({ id: d1, name: "Ledger v2", actsLike: "cache", drawing: [] }));
+      const next = new Map(store.getSnapshot().nodes.map((n) => [n.id, n]));
+      for (const id of [i1, i2]) {
+        expect(next.get(id)).not.toBe(prev.get(id));
+        expect(next.get(id)!.data).toMatchObject({ name: "Ledger v2", role: "cache", visual: { type: "drawing", shapes: [] } });
+      }
+      expect(next.get(o)).toBe(prev.get(o));
+      expect(next.get(p)).toBe(prev.get(p));
+    });
+
+    it(`a node whose def is missing renders as deleted without writing to the doc (${mode})`, () => {
+      const { doc, store } = setup();
+      if (mode === "subscribed") store.subscribe(() => {});
+      const d1 = saveDef(doc, def());
+      const i = addNode(doc, { kind: customKind(d1), position: { x: 0, y: 0 } });
+      updateNodeData(doc, i, "label", "kept");
+      expect(byId(store, i).data.visual.type).toBe("drawing");
+      getBoardMaps(doc).componentDefs.delete(d1); // concurrent delete: instance still says custom:d1
+      const sv = Y.encodeStateVector(doc);
+      const n = byId(store, i);
+      expect(n.data).toMatchObject({ kind: customKind(d1), name: "Custom (deleted)", role: "other", label: "kept", visual: { type: "deleted" } });
+      expect(n.type).toBe("component");
+      expect(Y.encodeStateVector(doc)).toEqual(sv);
+    });
+  }
+
+  it("the kind index follows node add, remove and kind change", () => {
+    const { doc, store } = setup();
+    store.subscribe(() => {});
+    const d1 = saveDef(doc, def({ name: "One" }));
+    const d2 = saveDef(doc, def({ name: "Two" }));
+    const moved = addNode(doc, { kind: customKind(d1), position: { x: 0, y: 0 } });
+    const gone = addNode(doc, { kind: customKind(d1), position: { x: 0, y: 0 } });
+    getBoardMaps(doc).nodes.get(moved)!.set("kind", customKind(d2));
+    getBoardMaps(doc).nodes.delete(gone);
+    expect(byId(store, moved).data.name).toBe("Two");
+
+    const before = byId(store, moved);
+    saveDef(doc, def({ id: d1, name: "One v2" }));
+    expect(byId(store, moved)).toBe(before); // no longer an instance of d1
+    expect(store.getSnapshot().nodes.map((n) => n.id)).toEqual([moved]); // removed node not resurrected
+
+    saveDef(doc, def({ id: d2, name: "Two v2" }));
+    expect(byId(store, moved).data.name).toBe("Two v2");
+    const late = addNode(doc, { kind: customKind(d1), position: { x: 0, y: 0 } });
+    saveDef(doc, def({ id: d1, name: "One v3" }));
+    expect(byId(store, late).data.name).toBe("One v3");
+  });
+
+  it("removeComponentDef re-renders instances as deleted in one notification", () => {
+    const { doc, store } = setup();
+    const listener = vi.fn();
+    store.subscribe(listener);
+    const d1 = saveDef(doc, def());
+    const ids = [0, 1].map(() => addNode(doc, { kind: customKind(d1), position: { x: 0, y: 0 } }));
+    listener.mockClear();
+    removeComponentDef(doc, d1);
+    expect(listener).toHaveBeenCalledTimes(1);
+    for (const id of ids) expect(byId(store, id).data).toMatchObject({ kind: "customDeleted", visual: { type: "deleted" }, label: "Ledger" });
+  });
+
+  it("a def change on a detached store is picked up on the next getSnapshot", () => {
+    const { doc, store } = setup();
+    const d1 = saveDef(doc, def());
+    const i = addNode(doc, { kind: customKind(d1), position: { x: 0, y: 0 } });
+    const unsub = store.subscribe(() => {});
+    expect(byId(store, i).data.name).toBe("Ledger");
+    unsub();
+    saveDef(doc, def({ id: d1, name: "While detached" }));
+    expect(byId(store, i).data.name).toBe("While detached");
+    store.subscribe(() => {});
+    saveDef(doc, def({ id: d1, name: "Reattached" }));
+    expect(byId(store, i).data.name).toBe("Reattached");
   });
 });

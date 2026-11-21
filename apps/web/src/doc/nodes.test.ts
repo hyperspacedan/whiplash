@@ -5,6 +5,8 @@ import { addNode, moveNode, removeNodes, resizeNode, setNodeParent, updateNodeDa
 import { IMPORT_ORIGIN, LOCAL_ORIGIN } from "./origins";
 import { parseTopology } from "../domain/topology";
 import { docToTopology, loadTopology } from "./topology";
+import { saveComponentDef } from "./componentDefs";
+import { customKind } from "../domain/componentDefs";
 
 function sync(a: Y.Doc, b: Y.Doc) {
   const ua = Y.encodeStateAsUpdate(a);
@@ -27,6 +29,20 @@ describe("nodes", () => {
 
   it("addNode throws on unknown kind", () => {
     expect(() => addNode(new Y.Doc(), { kind: "nope", position: { x: 0, y: 0 } })).toThrow();
+  });
+
+  it("addNode accepts a custom kind: label defaults to the def name, role is its actsLike", () => {
+    const doc = new Y.Doc();
+    const r = saveComponentDef(doc, { name: "Ledger", description: "", actsLike: "queue", drawing: [] });
+    if (!r.ok) throw new Error(r.error);
+    addNode(doc, { kind: customKind(r.id), position: { x: 0, y: 0 } });
+    const t = docToTopology(doc);
+    expect(t.nodes[0]).toMatchObject({ kind: customKind(r.id), label: "Ledger", role: "queue" });
+    expect(parseTopology(t).ok).toBe(true);
+  });
+
+  it("addNode throws on a custom kind whose def is missing", () => {
+    expect(() => addNode(new Y.Doc(), { kind: "custom:missing", position: { x: 0, y: 0 } })).toThrow(/custom:missing/);
   });
 
   it("merges concurrent edits to different fields", () => {

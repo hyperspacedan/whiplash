@@ -17,7 +17,7 @@ export type ResolvedKind = {
 };
 
 /** Resolve a node kind (catalog, annotation, or custom) to its display and role metadata. */
-export function resolveKind(kind: string, defs: ReadonlyMap<string, ComponentDef>): ResolvedKind | undefined {
+export function resolveKind(kind: string, defs: Pick<ReadonlyMap<string, ComponentDef>, "get">): ResolvedKind | undefined {
   if (kind === NOTE_KIND) {
     return { name: "Note", role: null, description: "Free-form text annotation.", visual: { type: "icon", icon: "StickyNote", accent: "amber" } };
   }
