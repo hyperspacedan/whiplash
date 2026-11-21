@@ -6,6 +6,8 @@ import type { WebsocketProvider } from "y-websocket";
 import type * as Y from "yjs";
 import { createFlowStore, type FlowStore } from "../../doc/flowStore";
 import { createBoardUndoManager, createGestureController, type GestureController } from "../../doc/undo";
+import type { AwarenessState } from "../../presence/awarenessState";
+import { loadIdentity, sessionStorageOrNull } from "../../presence/identity";
 
 /**
  * `undo` is null until the provider's effect has run (it registers doc
@@ -59,10 +61,19 @@ export function BoardProvider({
     return () => undo.destroy();
   }, [doc]);
 
+  // Announce this tab's identity as soon as the awareness exists; the cursor starts unknown.
+  // Presence lives only in awareness, never in the Y.Doc.
+  const awareness = provider?.awareness ?? null;
+  useEffect(() => {
+    if (!awareness) return;
+    const { name, color } = loadIdentity(sessionStorageOrNull());
+    awareness.setLocalState({ user: { name, color }, cursor: null } satisfies AwarenessState);
+  }, [awareness]);
+
   const undo = undoState?.doc === doc ? undoState.undo : null;
   const board = useMemo<Board>(
-    () => ({ doc, store, undo, provider, awareness: provider?.awareness ?? null, ...createGestureController(undo) }),
-    [doc, store, undo, provider],
+    () => ({ doc, store, undo, provider, awareness, ...createGestureController(undo) }),
+    [doc, store, undo, provider, awareness],
   );
   return <BoardContext.Provider value={board}>{children}</BoardContext.Provider>;
 }

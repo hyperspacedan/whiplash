@@ -9,6 +9,7 @@ import { downloadJson } from "../../lib/download";
 import { readTopologyFile } from "../../lib/readTopologyFile";
 import type { ConnectionStatus } from "../../sync/connectionStatus";
 import { useConnectionStatus } from "../../sync/useBoardDoc";
+import { PresenceStack } from "../presence/PresenceStack";
 import { Toast, type ToastMessage } from "../ui/Toast";
 import { useBoard } from "../editor/BoardContext";
 
@@ -101,6 +102,7 @@ export function TopBarActions({ onNewCustom }: { onNewCustom: () => void }) {
 
   return (
     <>
+      <PresenceStack />
       <ConnectionPill />
       <button type="button" data-testid="topbar-share" className={BTN} onClick={onShare} title="Copy a link to this board">
         <Link2 size={15} aria-hidden />

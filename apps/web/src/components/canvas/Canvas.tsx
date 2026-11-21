@@ -18,7 +18,9 @@ import { useCallback, useState } from "react";
 import type { FlowNode } from "../../doc/flowStore";
 import { setNodeParent } from "../../doc/nodes";
 import { useFlowStore } from "../../hooks/useFlowStore";
+import { useCursorPublisher } from "../../presence/usePresence";
 import { useBoard } from "../editor/BoardContext";
+import { RemoteCursors } from "../presence/RemoteCursors";
 import { findGroupAt } from "./groupHit";
 import { ReplicationEdge } from "./edges/ReplicationEdge";
 import { TrafficEdge } from "./edges/TrafficEdge";
@@ -116,8 +118,10 @@ export function Canvas() {
   const onConnectStart = useCallback(() => setConnecting(true), []);
   const onConnectEnd = useCallback(() => setConnecting(false), []);
 
+  const { onPointerMove, onPointerLeave } = useCursorPublisher();
+
   return (
-    <div className="relative h-full w-full" data-testid="canvas">
+    <div className="relative h-full w-full" data-testid="canvas" onPointerMove={onPointerMove} onPointerLeave={onPointerLeave}>
       <ReactFlow<FlowNode>
         nodes={nodes}
         edges={edges}
@@ -153,6 +157,7 @@ export function Canvas() {
           nodeBorderRadius={4}
           ariaLabel="Board overview"
         />
+        <RemoteCursors />
       </ReactFlow>
     </div>
   );
