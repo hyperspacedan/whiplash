@@ -84,6 +84,10 @@ test("a def deleted by B while A edits it: A is told, and Save creates a new def
     const dialog = a.page.getByRole("dialog", { name: "Edit custom component" });
     await expect(dialog).toBeVisible();
     await expect(a.page.getByTestId("custom-def-deleted-notice")).toHaveCount(0);
+    // The polite live region is mounted (and empty) before the notice, so screen readers announce it.
+    const status = dialog.getByTestId("custom-dialog-status");
+    await expect(status).toHaveAttribute("role", "status");
+    await expect(status).toHaveText("");
     await a.page.getByTestId("custom-name").fill("Ledger v2");
 
     await menuAction(b.page, id, "delete"); // unused: no confirm
@@ -91,6 +95,9 @@ test("a def deleted by B while A edits it: A is told, and Save creates a new def
 
     const notice = a.page.getByTestId("custom-def-deleted-notice");
     await expect(notice).toHaveText("This component was deleted by someone else. Saving will create a new one.");
+    await expect(a.page.getByTestId("custom-dialog-status")).toHaveText(
+      "This component was deleted by someone else. Saving will create a new one.",
+    );
     await expect(a.page.getByRole("dialog", { name: "New custom component" })).toBeVisible();
     // The draft is kept.
     await expect(a.page.getByTestId("custom-name")).toHaveValue("Ledger v2");
@@ -116,6 +123,9 @@ test("the delete confirm keeps its count live and closes when a peer deletes the
     await menuAction(a.page, id, "delete");
     const confirm = a.page.getByTestId("delete-def-confirm");
     await expect(confirm).toContainText("1 component on this board uses it");
+    const status = a.page.getByTestId("palette-custom-status");
+    await expect(status).toHaveAttribute("role", "status");
+    await expect(status).toHaveText("");
 
     // B adds an instance: A's count follows.
     const cb = await centre(b.page.locator(".react-flow"));
@@ -126,6 +136,7 @@ test("the delete confirm keeps its count live and closes when a peer deletes the
     await menuAction(b.page, id, "delete");
     await b.page.getByTestId("delete-def-confirm-yes").click();
     await expect(confirm).toHaveCount(0);
+    await expect(status).toHaveText("“Ledger” was deleted by someone else.");
     await expect(nodesOf(a.page, "customDeleted")).toHaveCount(2);
     expect(a.errors).toEqual([]);
   } finally {

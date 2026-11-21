@@ -99,6 +99,40 @@ test("the name persists across a reload in the same tab, and peers see it", asyn
   }
 });
 
+test("without sessionStorage, renaming keeps your colour for you and for peers", async ({ browser }) => {
+  const room = newRoom();
+  const context = await browser.newContext();
+  await context.addInitScript(() => {
+    Object.defineProperty(window, "sessionStorage", {
+      configurable: true,
+      get() {
+        throw new DOMException("blocked", "SecurityError");
+      },
+    });
+    // Deterministic, varying Math.random: each fresh identity gets a different colour.
+    let i = 0;
+    Math.random = () => (++i * 0.618034) % 1;
+  });
+  const page = await context.newPage();
+  const b = await openRoom(browser, room);
+  try {
+    await page.goto(`/?room=${room}`);
+    await expect(page.getByTestId("topbar-connection")).toHaveAttribute("data-status", "connected");
+    const self = page.getByTestId("presence-self");
+    const colour = await self.evaluate((el) => getComputedStyle(el).backgroundColor);
+    await expect(avatars(b.page)).toHaveCount(1);
+    await expect(avatars(b.page).first()).toHaveCSS("background-color", colour);
+
+    await rename(page, "Ada");
+    await expect(avatars(b.page).first()).toHaveAttribute("title", "Ada");
+    await expect(self).toHaveCSS("background-color", colour);
+    await expect(avatars(b.page).first()).toHaveCSS("background-color", colour);
+  } finally {
+    await context.close();
+    await b.context.close();
+  }
+});
+
 test("renaming: Escape cancels, and Backspace/Delete never delete the selected node", async ({ browser }) => {
   const a = await openRoom(browser, newRoom());
   try {
@@ -117,6 +151,7 @@ test("renaming: Escape cancels, and Backspace/Delete never delete the selected n
     await input.press("Delete");
     await input.press("Escape");
     await expect(input).toHaveCount(0);
+    await expect(page.getByTestId("presence-self")).toBeFocused();
     await expect(node).toHaveCount(1);
     expect(await selfName(page)).toBe(before);
   } finally {

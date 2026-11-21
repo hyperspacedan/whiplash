@@ -12,7 +12,8 @@ async function openRoom(browser: Browser, room: string) {
   await page.goto(`/?room=${room}`);
   await expect(page.locator(".react-flow")).toBeVisible();
   await expect(page.getByTestId("topbar-connection")).toHaveAttribute("data-status", "connected");
-  await expect(page.getByTestId("topbar-connection")).toHaveText("Live");
+  await expect(page.getByTestId("topbar-connection-label")).toHaveText("Live");
+  await expect(page.getByTestId("topbar-connection")).toHaveText("Sync status: Live");
   return { context, page };
 }
 
@@ -100,7 +101,8 @@ test("an unreachable server on first load shows Offline, and the board still edi
   await page.goto("/");
   await expect(page.locator(".react-flow")).toBeVisible();
   await expect(page.getByTestId("topbar-connection")).toHaveAttribute("data-status", "offline");
-  await expect(page.getByTestId("topbar-connection")).toHaveText("Offline");
+  await expect(page.getByTestId("topbar-connection-label")).toHaveText("Offline");
+  await expect(page.getByTestId("topbar-connection")).toHaveText("Sync status: Offline");
   await dragToCanvas(page, "apiGateway", await centre(page.locator(".react-flow")));
   await expect(nodesOf(page, "apiGateway")).toHaveCount(1);
 });

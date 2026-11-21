@@ -163,17 +163,21 @@ export function CustomSection({ defs, empty, handlers, onNewCustom, onEditDef }:
   // Per-user UI state: which item's menu is open, and the delete awaiting confirmation.
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<DeleteDefTarget | null>(null);
+  // Polite screen-reader announcement (per-user UI text, not diagram state).
+  const [announcement, setAnnouncement] = useState("");
 
   // A peer deleted the def under the open confirm: cancel it, keeping focus in the section (the item is gone).
   const pendingDef = useComponentDef(pendingDelete?.defId ?? null);
   const orphaned = pendingDelete !== null && pendingDef === null;
+  const orphanedName = orphaned ? pendingDelete.name : null;
   useEffect(() => {
-    if (!orphaned) return;
+    if (orphanedName === null) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- reacting to an external (Y.Doc) change
     setPendingDelete(null);
+    setAnnouncement(`“${orphanedName}” was deleted by someone else.`);
     const id = requestAnimationFrame(() => sectionRef.current?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(id);
-  }, [orphaned]);
+  }, [orphanedName]);
 
   const remove = (defId: string) => {
     endGesture();
@@ -191,6 +195,7 @@ export function CustomSection({ defs, empty, handlers, onNewCustom, onEditDef }:
       endGesture();
     } else {
       if (countInstances(doc, def.id) > 0) {
+        setAnnouncement("");
         setPendingDelete({ defId: def.id, name: def.name });
       } else {
         remove(def.id);
@@ -200,52 +205,60 @@ export function CustomSection({ defs, empty, handlers, onNewCustom, onEditDef }:
     }
   };
 
-  if (!empty && defs.length === 0) return null;
+  // The live region stays mounted at one place, even while the section is hidden, so announcements are never cut off.
+  const visible = empty || defs.length > 0;
   return (
-    <section
-      ref={sectionRef}
-      tabIndex={-1}
-      data-testid="palette-custom-section"
-      aria-labelledby="palette-custom"
-      className="mt-3 outline-none"
-    >
-      <h2 id="palette-custom" className="px-2 pb-1 text-[11px] font-medium tracking-wide text-muted uppercase">
-        This board
-      </h2>
-      {empty ? (
-        <button
-          type="button"
-          data-testid="palette-custom-new"
-          onClick={onNewCustom}
-          className="flex w-full items-center gap-2.5 rounded-md border border-dashed border-border-strong px-2 py-2 text-left text-[13px] text-muted transition-colors hover:border-brand hover:text-foreground focus-visible:outline-2 focus-visible:outline-brand"
+    <>
+      {visible && (
+        <section
+          ref={sectionRef}
+          tabIndex={-1}
+          data-testid="palette-custom-section"
+          aria-labelledby="palette-custom"
+          className="mt-3 outline-none"
         >
-          <PenLine size={14} aria-hidden className="flex-none" />
-          Draw your own component
-        </button>
-      ) : (
-        <ul>
-          {defs.map((def) => (
-            <CustomPaletteItem
-              key={def.id}
-              def={def}
-              menuOpen={menuFor === def.id}
-              onToggleMenu={(open) => setMenuFor(open ? def.id : null)}
-              onAction={(a) => onAction(def, a)}
-              {...handlers(customKind(def.id))}
-            />
-          ))}
-        </ul>
+          <h2 id="palette-custom" className="px-2 pb-1 text-[11px] font-medium tracking-wide text-muted uppercase">
+            This board
+          </h2>
+          {empty ? (
+            <button
+              type="button"
+              data-testid="palette-custom-new"
+              onClick={onNewCustom}
+              className="flex w-full items-center gap-2.5 rounded-md border border-dashed border-border-strong px-2 py-2 text-left text-[13px] text-muted transition-colors hover:border-brand hover:text-foreground focus-visible:outline-2 focus-visible:outline-brand"
+            >
+              <PenLine size={14} aria-hidden className="flex-none" />
+              Draw your own component
+            </button>
+          ) : (
+            <ul>
+              {defs.map((def) => (
+                <CustomPaletteItem
+                  key={def.id}
+                  def={def}
+                  menuOpen={menuFor === def.id}
+                  onToggleMenu={(open) => setMenuFor(open ? def.id : null)}
+                  onAction={(a) => onAction(def, a)}
+                  {...handlers(customKind(def.id))}
+                />
+              ))}
+            </ul>
+          )}
+          <DeleteDefConfirm
+            target={pendingDelete}
+            onCancel={() => setPendingDelete(null)}
+            onConfirm={(defId) => {
+              setPendingDelete(null);
+              remove(defId);
+              // After the confirm's containment lets go, keep focus in the section (the item is gone).
+              requestAnimationFrame(() => sectionRef.current?.focus({ preventScroll: true }));
+            }}
+          />
+        </section>
       )}
-      <DeleteDefConfirm
-        target={pendingDelete}
-        onCancel={() => setPendingDelete(null)}
-        onConfirm={(defId) => {
-          setPendingDelete(null);
-          remove(defId);
-          // After the confirm's containment lets go, keep focus in the section (the item is gone).
-          requestAnimationFrame(() => sectionRef.current?.focus({ preventScroll: true }));
-        }}
-      />
-    </section>
+      <p data-testid="palette-custom-status" role="status" aria-live="polite" className="sr-only">
+        {announcement}
+      </p>
+    </>
   );
 }

@@ -58,7 +58,9 @@ function ConnectionPill() {
       className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border px-2.5 text-[13px] font-medium text-muted"
     >
       <span aria-hidden className="size-2 flex-none rounded-full" style={{ background: dot }} />
-      {label}
+      {/* A bare "Live" means little to a screen reader announcing a status change. */}
+      <span className="sr-only">Sync status: </span>
+      <span data-testid="topbar-connection-label">{label}</span>
     </span>
   );
 }

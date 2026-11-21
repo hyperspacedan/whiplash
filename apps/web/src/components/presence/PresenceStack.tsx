@@ -34,7 +34,17 @@ function PeerAvatar({ peer }: { peer: Peer }) {
 }
 
 /** Inline rename field: Enter commits; Escape and blur cancel. Keys never reach the canvas. */
-function NameInput({ initial, onCommit, onCancel }: { initial: string; onCommit: (name: string) => void; onCancel: () => void }) {
+function NameInput({
+  initial,
+  onCommit,
+  onEscape,
+  onCancel,
+}: {
+  initial: string;
+  onCommit: (name: string) => void;
+  onEscape: () => void;
+  onCancel: () => void;
+}) {
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     isolateKey(e); // Delete/Backspace must not delete the selected nodes
     if (e.key === "Enter") {
@@ -42,7 +52,7 @@ function NameInput({ initial, onCommit, onCancel }: { initial: string; onCommit:
       onCommit(e.currentTarget.value);
     } else if (e.key === "Escape") {
       e.preventDefault();
-      onCancel();
+      onEscape();
     }
   };
   return (
@@ -73,6 +83,11 @@ export function PresenceStack() {
     setEditing(false);
     selfRef.current?.focus();
   };
+  // Escape returns focus to your avatar (the field it replaces is going away); blur leaves focus where it went.
+  const escape = () => {
+    setEditing(false);
+    selfRef.current?.focus();
+  };
   const cancel = () => setEditing(false);
 
   return (
@@ -84,7 +99,7 @@ export function PresenceStack() {
           ))}
         </div>
       )}
-      {editing && <NameInput initial={self.name} onCommit={commit} onCancel={cancel} />}
+      {editing && <NameInput initial={self.name} onCommit={commit} onEscape={escape} onCancel={cancel} />}
       <button
         ref={selfRef}
         type="button"

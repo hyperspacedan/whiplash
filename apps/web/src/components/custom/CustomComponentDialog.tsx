@@ -148,15 +148,17 @@ function DialogBody({ defId, onClose }: { defId: string | null; onClose: () => v
             </header>
 
             <div className="flex flex-col gap-4 px-5 py-4">
-              {deletedByPeer && (
-                <p
-                  data-testid="custom-def-deleted-notice"
-                  role="status"
-                  className="rounded-md border border-border bg-surface-2 px-3 py-2 text-[13px] leading-5 text-foreground"
-                >
-                  This component was deleted by someone else. Saving will create a new one.
-                </p>
-              )}
+              {/* Always mounted (empty until needed) so screen readers announce the notice; out of the flex flow while empty. */}
+              <div data-testid="custom-dialog-status" role="status" aria-live="polite" className="empty:absolute">
+                {deletedByPeer && (
+                  <p
+                    data-testid="custom-def-deleted-notice"
+                    className="rounded-md border border-border bg-surface-2 px-3 py-2 text-[13px] leading-5 text-foreground"
+                  >
+                    This component was deleted by someone else. Saving will create a new one.
+                  </p>
+                )}
+              </div>
               <div className="grid grid-cols-[96px_1fr] items-center gap-x-3 gap-y-2.5">
                 <label htmlFor={`${headingId}-name`} className={LABEL}>
                   Name <span aria-hidden className="text-danger">*</span>
