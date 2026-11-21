@@ -1,7 +1,7 @@
 "use client";
 
 import { ReactFlowProvider } from "@xyflow/react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Canvas } from "../canvas/Canvas";
 import { CustomComponentDialog } from "../custom/CustomComponentDialog";
 import { Inspector } from "../inspector/Inspector";
@@ -43,6 +43,32 @@ function useUndoShortcuts() {
   }, [undo]);
 }
 
+function TopBarFrame({ children }: { children?: ReactNode }) {
+  return (
+    <header
+      data-testid="top-bar"
+      className="flex h-14 flex-none items-center gap-3 border-b border-border bg-surface px-4"
+    >
+      <Logo />
+      <h1 className="text-xl leading-none font-semibold tracking-tight">Whiplash</h1>
+      <span className="hidden border-l border-border pl-3 text-[13px] text-muted lg:inline">
+        System architecture canvas
+      </span>
+      <div className="ml-auto flex items-center gap-2">{children}</div>
+    </header>
+  );
+}
+
+/** The shell before the board doc exists: top bar plus an empty canvas area (no spinner). */
+export function EditorSkeleton() {
+  return (
+    <div data-testid="editor-skeleton" className="flex h-full min-h-0 flex-1 flex-col bg-background text-foreground">
+      <TopBarFrame />
+      <div className="min-h-0 flex-1 bg-[var(--canvas)]" />
+    </div>
+  );
+}
+
 /** Which custom-component dialog is open (per-user UI state): a new def, or the def being edited. */
 type CustomDialogTarget = { defId: string | null } | null;
 
@@ -54,19 +80,9 @@ function Shell() {
   const closeCustom = useCallback(() => setCustomDialog(null), []);
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-background text-foreground">
-      <header
-        data-testid="top-bar"
-        className="flex h-14 flex-none items-center gap-3 border-b border-border bg-surface px-4"
-      >
-        <Logo />
-        <h1 className="text-xl leading-none font-semibold tracking-tight">Whiplash</h1>
-        <span className="hidden border-l border-border pl-3 text-[13px] text-muted lg:inline">
-          System architecture canvas
-        </span>
-        <div className="ml-auto flex items-center gap-2">
-          <TopBarActions onNewCustom={openNewCustom} />
-        </div>
-      </header>
+      <TopBarFrame>
+        <TopBarActions onNewCustom={openNewCustom} />
+      </TopBarFrame>
       <div className="flex min-h-0 flex-1">
         <Palette onNewCustom={openNewCustom} onEditDef={editCustom} />
         <main className="relative min-w-0 flex-1">
