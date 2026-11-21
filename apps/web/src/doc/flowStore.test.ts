@@ -5,15 +5,43 @@ import { addEdge } from "./edges";
 import { createFlowStore } from "./flowStore";
 import { addNode, setNodeParent, updateNodeData } from "./nodes";
 import { docToTopology } from "./topology";
+import { createBoardUndoManager, createGestureController } from "./undo";
 import { removeComponentDef, saveComponentDef } from "./componentDefs";
 import { customKind } from "../domain/componentDefs";
 import type { ComponentDef } from "../domain/componentDefs";
 import type { Shape } from "../domain/shapes";
 
+/** A hand-driven animation-frame scheduler: `run()` fires every scheduled callback. */
+function manualFrames() {
+  const cbs = new Map<number, () => void>();
+  let next = 0;
+  const cancelled = vi.fn();
+  return {
+    schedule(cb: () => void) {
+      const id = next++;
+      cbs.set(id, cb);
+      return () => {
+        cancelled();
+        cbs.delete(id);
+      };
+    },
+    run() {
+      const list = [...cbs.values()];
+      cbs.clear();
+      list.forEach((f) => f());
+    },
+    get scheduled() {
+      return cbs.size;
+    },
+    cancelled,
+  };
+}
+
 function setup() {
   const doc = new Y.Doc();
-  const store = createFlowStore(doc);
-  return { doc, store };
+  const frames = manualFrames();
+  const store = createFlowStore(doc, { schedule: frames.schedule });
+  return { doc, store, frames };
 }
 
 describe("flowStore", () => {
@@ -29,9 +57,10 @@ describe("flowStore", () => {
   });
 
   it("routes position into the doc", () => {
-    const { doc, store } = setup();
+    const { doc, store, frames } = setup();
     const id = addNode(doc, { kind: "postgres", position: { x: 0, y: 0 } });
     store.onNodesChange([{ type: "position", id, position: { x: 5, y: 6 } }]);
+    frames.run();
     expect(docToTopology(doc).nodes[0].position).toEqual({ x: 5, y: 6 });
     expect(store.getSnapshot().nodes[0].position).toEqual({ x: 5, y: 6 });
   });
@@ -54,12 +83,13 @@ describe("flowStore", () => {
   });
 
   it("preserves identity of untouched nodes and snapshot between changes", () => {
-    const { doc, store } = setup();
+    const { doc, store, frames } = setup();
     const a = addNode(doc, { kind: "postgres", position: { x: 0, y: 0 } });
     const b = addNode(doc, { kind: "redis", position: { x: 0, y: 0 } });
     const prev = store.getSnapshot();
     expect(store.getSnapshot()).toBe(prev);
     store.onNodesChange([{ type: "position", id: a, position: { x: 1, y: 1 } }]);
+    frames.run();
     const next = store.getSnapshot();
     expect(next).not.toBe(prev);
     expect(next.nodes.find((n) => n.id === b)).toBe(prev.nodes.find((n) => n.id === b));
@@ -117,7 +147,7 @@ describe("flowStore", () => {
     expect(s.edges[0].selected).toBeFalsy();
     store.onNodesChange([{ type: "remove", id: b }]);
     // re-adding a node with a reused id must not resurrect stale selection
-    getBoardMaps(doc).nodes.set(b, getBoardMaps(doc).nodes.get(a)!.clone());
+    getBoardMaps(doc).nodes.set(b, (getBoardMaps(doc).nodes.get(a) as Y.Map<unknown>).clone());
     expect(store.getSnapshot().nodes.find((n) => n.id === b)!.selected).toBeFalsy();
   });
 
@@ -143,11 +173,11 @@ describe("flowStore", () => {
     const g = addNode(doc, { kind: "group", position: { x: 0, y: 0 } });
     const { nodes, edges } = getBoardMaps(doc);
     const store = createFlowStore(doc);
-    nodes.get(a)!.set("parentId", "ghost"); // simulated concurrent merge result
-    nodes.get(b)!.set("parentId", a); // parent exists but is not a group
+    (nodes.get(a) as Y.Map<unknown>).set("parentId", "ghost"); // simulated concurrent merge result
+    (nodes.get(b) as Y.Map<unknown>).set("parentId", a); // parent exists but is not a group
     expect(store.getSnapshot().nodes.find((n) => n.id === a)!.parentId).toBeUndefined();
     expect(store.getSnapshot().nodes.find((n) => n.id === b)!.parentId).toBeUndefined();
-    nodes.get(a)!.set("parentId", g);
+    (nodes.get(a) as Y.Map<unknown>).set("parentId", g);
     expect(store.getSnapshot().nodes.find((n) => n.id === a)!.parentId).toBe(g);
     nodes.delete(g); // parent deleted by a peer; child must be rebuilt
     expect(store.getSnapshot().nodes.find((n) => n.id === a)!.parentId).toBeUndefined();
@@ -173,12 +203,13 @@ describe("flowStore", () => {
   });
 
   it("moving a group keeps children identity; data edit rebuilds only that node", () => {
-    const { doc, store } = setup();
+    const { doc, store, frames } = setup();
     const g = addNode(doc, { kind: "group", position: { x: 0, y: 0 } });
     const c = addNode(doc, { kind: "postgres", position: { x: 1, y: 1 }, parentId: g });
     const d = addNode(doc, { kind: "redis", position: { x: 0, y: 0 } });
     const prev = store.getSnapshot();
     store.onNodesChange([{ type: "position", id: g, position: { x: 9, y: 9 } }]);
+    frames.run();
     const next = store.getSnapshot();
     expect(next.nodes.find((n) => n.id === c)).toBe(prev.nodes.find((n) => n.id === c));
     updateNodeData(doc, d, "label", "Hello");
@@ -209,7 +240,7 @@ describe("flowStore", () => {
     store.setSelection([], [e]);
     getBoardMaps(doc).nodes.delete(b); // peer deleted endpoint, edge left behind
     expect(store.getSnapshot().edges).toHaveLength(0);
-    getBoardMaps(doc).nodes.set(b, getBoardMaps(doc).nodes.get(a)!.clone());
+    getBoardMaps(doc).nodes.set(b, (getBoardMaps(doc).nodes.get(a) as Y.Map<unknown>).clone());
     expect(store.getSnapshot().edges[0].selected).toBeFalsy();
   });
 
@@ -223,18 +254,19 @@ describe("flowStore", () => {
     expect(listener).toHaveBeenCalled();
   });
   it("live resize previews width/height ephemerally; resize end clears the override", () => {
-    const { doc, store } = setup();
+    const { doc, store, frames } = setup();
     const g = addNode(doc, { kind: "group", position: { x: 0, y: 0 } });
     const sv = Y.encodeStateVector(doc);
     store.onNodesChange([
       { type: "dimensions", id: g, resizing: true, setAttributes: true, dimensions: { width: 400, height: 250 } },
     ]);
+    frames.run(); // resize previews are coalesced per frame
     let n = store.getSnapshot().nodes[0];
     expect(n.width).toBe(400);
     expect(n.height).toBe(250);
     expect(Y.encodeStateVector(doc)).toEqual(sv); // nothing written to the doc
     // Resize end: caller persists via resizeNode, then React Flow emits resizing:false.
-    getBoardMaps(doc).nodes.get(g)!.set("size", { w: 410, h: 260 });
+    (getBoardMaps(doc).nodes.get(g) as Y.Map<unknown>).set("size", { w: 410, h: 260 });
     store.onNodesChange([{ type: "dimensions", id: g, resizing: false, dimensions: { width: 410, height: 260 } }]);
     n = store.getSnapshot().nodes[0];
     expect(n.width).toBe(410);
@@ -315,11 +347,12 @@ describe("flowStore", () => {
 
 describe("flowStore hardening", () => {
   it("a multi-node drag tick is a single Yjs update", () => {
-    const { doc, store } = setup();
+    const { doc, store, frames } = setup();
     const ids = [0, 1, 2].map((i) => addNode(doc, { kind: "postgres", position: { x: i, y: 0 } }));
     const onUpdate = vi.fn();
     doc.on("update", onUpdate);
     store.onNodesChange(ids.map((id, i) => ({ type: "position" as const, id, position: { x: i + 10, y: 5 }, dragging: true })));
+    frames.run();
     expect(onUpdate).toHaveBeenCalledTimes(1);
     expect(docToTopology(doc).nodes.every((n) => n.position.y === 5)).toBe(true);
   });
@@ -337,6 +370,101 @@ describe("flowStore hardening", () => {
     edges.set("bad2", { id: "bad2", source: note, target: b, kind: "replication" });
     expect(store.getSnapshot().edges.map((e) => e.id)).toEqual(["ok"]);
     unsub();
+  });
+});
+
+describe("flowStore write coalescing", () => {
+  const pos = (doc: Y.Doc, id: string) => docToTopology(doc).nodes.find((n) => n.id === id)!.position;
+
+  it("three position changes for one node in one frame are one doc transaction holding the last position", () => {
+    const { doc, store, frames } = setup();
+    const id = addNode(doc, { kind: "postgres", position: { x: 0, y: 0 } });
+    const onUpdate = vi.fn();
+    doc.on("update", onUpdate);
+    for (const x of [1, 2, 3]) store.onNodesChange([{ type: "position", id, position: { x, y: x }, dragging: true }]);
+    expect(onUpdate).not.toHaveBeenCalled();
+    expect(frames.scheduled).toBe(1);
+    frames.run();
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(pos(doc, id)).toEqual({ x: 3, y: 3 });
+    expect(store.getSnapshot().nodes[0].position).toEqual({ x: 3, y: 3 });
+  });
+
+  it("a dragging:false change flushes without waiting for the frame", () => {
+    const { doc, store, frames } = setup();
+    const a = addNode(doc, { kind: "postgres", position: { x: 0, y: 0 } });
+    const b = addNode(doc, { kind: "redis", position: { x: 0, y: 0 } });
+    store.onNodesChange([
+      { type: "position", id: a, position: { x: 1, y: 1 }, dragging: true },
+      { type: "position", id: b, position: { x: 7, y: 7 }, dragging: true },
+    ]);
+    store.onNodesChange([{ type: "position", id: a, position: { x: 2, y: 2 }, dragging: false }]);
+    expect(pos(doc, a)).toEqual({ x: 2, y: 2 });
+    expect(pos(doc, b)).toEqual({ x: 7, y: 7 }); // pending write of another node flushed too
+    expect(frames.cancelled).toHaveBeenCalled();
+    expect(store.getSnapshot().nodes.find((n) => n.id === a)!.dragging).toBe(false);
+  });
+
+  it("a non-position change flushes pending writes first, preserving order", () => {
+    const { doc, store } = setup();
+    const a = addNode(doc, { kind: "postgres", position: { x: 0, y: 0 } });
+    store.onNodesChange([{ type: "position", id: a, position: { x: 4, y: 4 }, dragging: true }]);
+    store.onNodesChange([{ type: "select", id: a, selected: true }]);
+    expect(pos(doc, a)).toEqual({ x: 4, y: 4 });
+    store.onNodesChange([{ type: "position", id: a, position: { x: 5, y: 5 }, dragging: true }]);
+    store.onNodesChange([{ type: "remove", id: a }]);
+    expect(getBoardMaps(doc).nodes.size).toBe(0);
+  });
+
+  it("resize ticks coalesce; a resizing:false change flushes", () => {
+    const { doc, store, frames } = setup();
+    const g = addNode(doc, { kind: "group", position: { x: 0, y: 0 } });
+    store.onNodesChange([
+      { type: "position", id: g, position: { x: -10, y: 0 } },
+      { type: "dimensions", id: g, resizing: true, setAttributes: true, dimensions: { width: 330, height: 200 } },
+    ]);
+    expect(pos(doc, g)).toEqual({ x: 0, y: 0 });
+    expect(store.getSnapshot().nodes[0].width).toBe(320);
+    store.onNodesChange([{ type: "dimensions", id: g, resizing: false, dimensions: { width: 330, height: 200 } }]);
+    expect(pos(doc, g)).toEqual({ x: -10, y: 0 });
+    expect(frames.scheduled).toBe(0);
+  });
+
+  it("flush() applies pending writes synchronously", () => {
+    const { doc, store, frames } = setup();
+    const a = addNode(doc, { kind: "postgres", position: { x: 0, y: 0 } });
+    store.onNodesChange([{ type: "position", id: a, position: { x: 8, y: 8 }, dragging: true }]);
+    store.flush();
+    expect(pos(doc, a)).toEqual({ x: 8, y: 8 });
+    expect(frames.scheduled).toBe(0);
+  });
+
+  it("destroy() with a pending frame flushes, then cancels", () => {
+    const { doc, store, frames } = setup();
+    const a = addNode(doc, { kind: "postgres", position: { x: 0, y: 0 } });
+    store.onNodesChange([{ type: "position", id: a, position: { x: 6, y: 6 }, dragging: true }]);
+    store.destroy();
+    expect(pos(doc, a)).toEqual({ x: 6, y: 6 });
+    expect(frames.cancelled).toHaveBeenCalledTimes(1);
+    expect(frames.scheduled).toBe(0);
+  });
+
+  it("a coalesced drag between begin/endContinuousGesture is one undo step", () => {
+    const { doc, store, frames } = setup();
+    const a = addNode(doc, { kind: "postgres", position: { x: 0, y: 0 } });
+    const um = createBoardUndoManager(doc);
+    const g = createGestureController(um, store.flush);
+    g.beginContinuousGesture();
+    for (let i = 1; i <= 3; i++) {
+      store.onNodesChange([{ type: "position", id: a, position: { x: i, y: i }, dragging: true }]);
+      frames.run();
+    }
+    store.onNodesChange([{ type: "position", id: a, position: { x: 9, y: 9 }, dragging: true }]);
+    g.endContinuousGesture(); // flushes the last tick into the same step
+    expect(pos(doc, a)).toEqual({ x: 9, y: 9 });
+    um.undo();
+    expect(pos(doc, a)).toEqual({ x: 0, y: 0 });
+    um.destroy();
   });
 });
 
@@ -408,7 +536,7 @@ describe("flowStore custom components", () => {
     const d2 = saveDef(doc, def({ name: "Two" }));
     const moved = addNode(doc, { kind: customKind(d1), position: { x: 0, y: 0 } });
     const gone = addNode(doc, { kind: customKind(d1), position: { x: 0, y: 0 } });
-    getBoardMaps(doc).nodes.get(moved)!.set("kind", customKind(d2));
+    (getBoardMaps(doc).nodes.get(moved) as Y.Map<unknown>).set("kind", customKind(d2));
     getBoardMaps(doc).nodes.delete(gone);
     expect(byId(store, moved).data.name).toBe("Two");
 

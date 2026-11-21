@@ -399,3 +399,31 @@ body {
 }
 .wl-toast { animation: wl-toast-in 160ms ease-out; }
 @media (prefers-reduced-motion: reduce) { .wl-toast { animation: none; } }
+
+/* ---------- Presence: remote cursors (inside the React Flow viewport) ---------- */
+.wl-remote-cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2000;
+  pointer-events: none;
+  transition: transform 80ms linear;
+  will-change: transform;
+}
+.wl-remote-cursor-tag {
+  position: absolute;
+  top: 16px;
+  left: 10px;
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  color: #ffffff;
+  box-shadow: var(--shadow-sm);
+}
+@media (prefers-reduced-motion: reduce) { .wl-remote-cursor { transition: none; } }

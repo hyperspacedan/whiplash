@@ -1,12 +1,15 @@
 "use client";
 
-import { Download, Plus, Redo2, Undo2, Upload } from "lucide-react";
+import { Download, Link2, Plus, Redo2, Undo2, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import type * as Y from "yjs";
 import { docToTopology, loadTopology } from "../../doc/topology";
 import { GROUP_KIND, NOTE_KIND } from "../../domain/topology";
 import { downloadJson } from "../../lib/download";
 import { readTopologyFile } from "../../lib/readTopologyFile";
+import type { ConnectionStatus } from "../../sync/connectionStatus";
+import { useConnectionStatus } from "../../sync/useBoardDoc";
+import { PresenceStack } from "../presence/PresenceStack";
 import { Toast, type ToastMessage } from "../ui/Toast";
 import { useBoard } from "../editor/BoardContext";
 
@@ -37,6 +40,31 @@ function useUndoAvailability(undo: Y.UndoManager | null) {
   return undo ? avail : { canUndo: false, canRedo: false };
 }
 
+const CONNECTION: Record<ConnectionStatus, { label: string; dot: string }> = {
+  connected: { label: "Live", dot: "var(--draw-green)" },
+  connecting: { label: "Connecting…", dot: "var(--draw-amber)" },
+  offline: { label: "Offline", dot: "var(--danger)" },
+};
+
+function ConnectionPill() {
+  const status = useConnectionStatus();
+  const { label, dot } = CONNECTION[status];
+  return (
+    <span
+      data-testid="topbar-connection"
+      data-status={status}
+      role="status"
+      title="Connection to the collaboration server"
+      className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border px-2.5 text-[13px] font-medium text-muted"
+    >
+      <span aria-hidden className="size-2 flex-none rounded-full" style={{ background: dot }} />
+      {/* A bare "Live" means little to a screen reader announcing a status change. */}
+      <span className="sr-only">Sync status: </span>
+      <span data-testid="topbar-connection-label">{label}</span>
+    </span>
+  );
+}
+
 export function TopBarActions({ onNewCustom }: { onNewCustom: () => void }) {
   const { doc, undo, endGesture } = useBoard();
   const { canUndo, canRedo } = useUndoAvailability(undo);
@@ -65,8 +93,24 @@ export function TopBarActions({ onNewCustom }: { onNewCustom: () => void }) {
     show("success", `Imported ${n} component${n === 1 ? "" : "s"}`);
   };
 
+  const onShare = () => {
+    // `navigator.clipboard` is undefined outside secure contexts (e.g. plain http on a LAN IP).
+    const copied = navigator.clipboard?.writeText(location.href) ?? Promise.reject(new Error("no clipboard"));
+    copied.then(
+      () => show("success", "Link copied"),
+      () => show("error", "Couldn't copy the link"),
+    );
+  };
+
   return (
     <>
+      <PresenceStack />
+      <ConnectionPill />
+      <button type="button" data-testid="topbar-share" className={BTN} onClick={onShare} title="Copy a link to this board">
+        <Link2 size={15} aria-hidden />
+        Share
+      </button>
+      <span className="mx-1 h-5 w-px bg-border" aria-hidden />
       <button type="button" data-testid="topbar-custom" className={BTN} onClick={onNewCustom} aria-haspopup="dialog">
         <Plus size={15} aria-hidden />
         Custom component

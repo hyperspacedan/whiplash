@@ -1,16 +1,21 @@
 {
   "name": "whiplash",
   "private": true,
-  "workspaces": ["apps/*"],
+  "workspaces": [
+    "apps/*"
+  ],
   "engines": {
     "node": ">=24"
   },
   "scripts": {
-    "dev": "npm run dev -w apps/web",
+    "dev": "concurrently -n ws,web \"npm run dev -w apps/ws-server\" \"npm run dev -w apps/web\"",
     "build": "npm run build --workspaces --if-present",
     "test": "npm test --workspaces --if-present",
     "e2e": "npm run e2e -w apps/web",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.5"
   }
 }

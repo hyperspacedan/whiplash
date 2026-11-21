@@ -1,7 +1,16 @@
 "use client";
 
 import { useReactFlow, type XYPosition } from "@xyflow/react";
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import { getDefsMap } from "../../doc/componentDefs";
 import { addNode, DEFAULT_GROUP_SIZE } from "../../doc/nodes";
 import { resolveKind } from "../../domain/kinds";
@@ -19,17 +28,40 @@ function footprint(kind: string): { w: number; h: number } {
 
 export type DragGhost = { kind: string; x: number; y: number };
 
+/** Whether a palette drag is in progress, shared between the palette and editor-wide shortcuts. */
+export type PaletteDragState = { isActive(): boolean; setActive(active: boolean): void };
+
+const PaletteDragContext = createContext<PaletteDragState | null>(null);
+
+/** Provides one palette-drag flag to the editor (per editor instance, not a module global). */
+export function PaletteDragProvider({ children }: { children: ReactNode }) {
+  // A service object (a mutable flag read at event time), not render state.
+  const [state] = useState<PaletteDragState>(() => {
+    let active = false;
+    return { isActive: () => active, setActive: (a) => void (active = a) };
+  });
+  return <PaletteDragContext.Provider value={state}>{children}</PaletteDragContext.Provider>;
+}
+
+export function usePaletteDrag(): PaletteDragState {
+  const state = useContext(PaletteDragContext);
+  if (!state) throw new Error("usePaletteDrag must be used inside <PaletteDragProvider>");
+  return state;
+}
+
 /**
  * Pointer-events drag-and-drop from the palette onto the canvas, after React
  * Flow's DnD example: capture the pointer on the palette item, follow it with
  * a ghost, and on release drop only if `elementFromPoint` is inside `.react-flow`.
  * The drop writes straight to the Y.Doc via `addNode`. A custom kind whose
- * definition is gone by drop time (undone, or deleted by a peer, mid-drag) is
- * skipped with a toast instead of throwing.
+ * definition is gone by drop time (deleted, or undone, by a peer mid-drag) is
+ * skipped with a toast instead of throwing. Local undo/redo keys are ignored
+ * while the ghost shows (`PaletteDragProvider` / `usePaletteDrag`).
  */
 export function useDnD() {
   const { screenToFlowPosition, getInternalNode } = useReactFlow();
   const { doc, store, endGesture } = useBoard();
+  const paletteDrag = usePaletteDrag();
   // Per-user UI state (the drag ghost), never board content.
   const [ghost, setGhost] = useState<DragGhost | null>(null);
   const kindRef = useRef<string | null>(null);
@@ -65,17 +97,23 @@ export function useDnD() {
     [doc, store, getInternalNode, endGesture],
   );
 
-  const onPointerDown = useCallback((kind: string, event: ReactPointerEvent<HTMLElement>) => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    kindRef.current = kind;
-    setGhost({ kind, x: event.clientX, y: event.clientY });
-  }, []);
+  const onPointerDown = useCallback(
+    (kind: string, event: ReactPointerEvent<HTMLElement>) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      kindRef.current = kind;
+      paletteDrag.setActive(true);
+      setGhost({ kind, x: event.clientX, y: event.clientY });
+    },
+    [paletteDrag],
+  );
 
   const dragging = ghost !== null;
   useEffect(() => {
     if (!dragging) return;
+    // Undo/redo shortcuts stay off while the ghost shows (see useUndoShortcuts).
+    paletteDrag.setActive(true);
     const end = () => {
       kindRef.current = null;
       setGhost(null);
@@ -101,12 +139,13 @@ export function useDnD() {
     document.addEventListener("pointercancel", end);
     document.addEventListener("keydown", onKey);
     return () => {
+      paletteDrag.setActive(false);
       document.removeEventListener("pointermove", onMove);
       document.removeEventListener("pointerup", onUp);
       document.removeEventListener("pointercancel", end);
       document.removeEventListener("keydown", onKey);
     };
-  }, [dragging, dropAt, screenToFlowPosition]);
+  }, [dragging, dropAt, screenToFlowPosition, paletteDrag]);
 
   /** Keyboard alternative to dragging: drop at the centre of the visible canvas. */
   const addAtViewportCentre = useCallback(

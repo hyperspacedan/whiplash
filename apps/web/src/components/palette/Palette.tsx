@@ -7,7 +7,6 @@ import { CATALOG } from "../../domain/catalog";
 import { parseCustomKind, type ComponentDef } from "../../domain/componentDefs";
 import { DrawingSvg } from "../../drawing/DrawingSvg";
 import { useComponentDefs } from "../../hooks/useComponentDefs";
-import { useBoard } from "../editor/BoardContext";
 import { ROLE_LABELS, ROLES } from "../../domain/roles";
 import { GROUP_KIND, NOTE_KIND } from "../../domain/topology";
 import { accentStyle, getKindVisual } from "../canvas/visuals";
@@ -104,8 +103,7 @@ export function Palette({ onNewCustom, onEditDef }: PaletteProps) {
   const [query, setQuery] = useState("");
   const deferred = useDeferredValue(query);
   const { ghost, onPointerDown, addAtViewportCentre, toast, dismissToast } = useDnD();
-  const { doc } = useBoard();
-  const defs = useComponentDefs(doc);
+  const defs = useComponentDefs();
 
   const handlers = (kind: string): ItemHandlers => ({
     onPointerDown: (e) => onPointerDown(kind, e),

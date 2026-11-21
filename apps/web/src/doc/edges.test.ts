@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { addEdge, removeEdges, setEdgeKind, setEdgeLabel } from "./edges";
-import { addNode } from "./nodes";
+import { getBoardMaps } from "./board";
+import { addNode, removeNodes } from "./nodes";
 import { docToTopology } from "./topology";
 
 function setup() {
@@ -47,5 +48,40 @@ describe("edges", () => {
     expect(docToTopology(doc).edges[0]).toMatchObject({ kind: "replication", label: "async" });
     removeEdges(doc, [id]);
     expect(docToTopology(doc).edges).toEqual([]);
+  });
+});
+
+describe("edges with invalid peer records", () => {
+  it("setEdgeKind/setEdgeLabel leave an invalid record untouched", () => {
+    const { doc } = setup();
+    const edges = getBoardMaps(doc).edges;
+    const junk = { id: "j", source: "a", target: "b", kind: "laser" };
+    edges.set("n", null);
+    edges.set("j", junk);
+    const sv = Y.encodeStateVector(doc);
+    for (const id of ["n", "j"]) {
+      setEdgeKind(doc, id, "replication");
+      setEdgeLabel(doc, id, "x");
+    }
+    expect(Y.encodeStateVector(doc)).toEqual(sv);
+    expect(edges.get("n")).toBeNull();
+    expect(edges.get("j")).toEqual(junk);
+  });
+
+  it("removing a node skips null edge records and still removes its real edges", () => {
+    const { doc, a, b } = setup();
+    const e = addEdge(doc, { source: a, target: b })!;
+    getBoardMaps(doc).edges.set("n", null);
+    expect(() => removeNodes(doc, [a])).not.toThrow();
+    expect(getBoardMaps(doc).edges.has(e)).toBe(false);
+    expect(getBoardMaps(doc).nodes.has(a)).toBe(false);
+  });
+
+  it("addEdge ignores null records and non-map endpoints", () => {
+    const { doc, a, b } = setup();
+    getBoardMaps(doc).edges.set("n", null);
+    getBoardMaps(doc).nodes.set("x", 5);
+    expect(addEdge(doc, { source: a, target: "x" })).toBeNull();
+    expect(addEdge(doc, { source: a, target: b })).toBeTypeOf("string");
   });
 });

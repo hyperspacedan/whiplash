@@ -1,0 +1,208 @@
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { type RawData, WebSocket, WebSocketServer } from "ws";
+import { removeAwarenessStates } from "y-protocols/awareness";
+import {
+  encodeAwareness,
+  encodeSyncStep1,
+  handleMessage,
+  parseRoomFromPath,
+  send,
+} from "./protocol.js";
+import { type Room, RoomRegistry } from "./rooms.js";
+
+export const MAX_PAYLOAD = 5 * 1024 * 1024;
+export const HEARTBEAT_MS = 30_000;
+/** How long close() waits for a client's close handshake before terminating it. */
+const CLOSE_GRACE_MS = 1000;
+/** Longest error reason written to the log. */
+const MAX_REASON_LENGTH = 200;
+
+export const CLOSE_INVALID_ROOM = 4400;
+export const CLOSE_UNSUPPORTED = 1003;
+export const CLOSE_GOING_AWAY = 1001;
+
+export interface WsServerOptions {
+  /** `0` picks a free port. */
+  port: number;
+  roomIdleMs?: number;
+  heartbeatMs?: number;
+  /** Receives one short line per rejected message. Defaults to console.warn. */
+  log?: (line: string) => void;
+}
+
+export interface WsServer {
+  port: number;
+  rooms: RoomRegistry;
+  close(): Promise<void>;
+}
+
+function toBytes(data: RawData): Uint8Array {
+  if (Array.isArray(data)) return Buffer.concat(data);
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  return data;
+}
+
+/** The room named by an upgrade request's target, or null if there is none. */
+function roomFromRequest(req: http.IncomingMessage): string | null {
+  try {
+    return parseRoomFromPath(
+      new URL(req.url ?? "/", "http://localhost").pathname,
+    );
+  } catch {
+    return null;
+  }
+}
+
+function describeError(err: unknown): string {
+  const reason = err instanceof Error ? err.message : "unknown error";
+  return reason.slice(0, MAX_REASON_LENGTH);
+}
+
+export async function createWsServer({
+  port,
+  roomIdleMs,
+  heartbeatMs = HEARTBEAT_MS,
+  log = (line) => console.warn(line),
+}: WsServerOptions): Promise<WsServer> {
+  const rooms = new RoomRegistry(roomIdleMs);
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD });
+  /** Whether each connection has answered the last heartbeat ping. */
+  const alive = new WeakMap<WebSocket, boolean>();
+  let closing: Promise<void> | null = null;
+
+  const server = http.createServer((req, res) => {
+    if (req.method === "GET" && req.url === "/health") {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.end("ok");
+      return;
+    }
+    res.writeHead(404, { "Content-Type": "text/plain" });
+    res.end("not found");
+  });
+
+  server.on("upgrade", (req, socket, head) => {
+    if (closing) {
+      socket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    const roomId = roomFromRequest(req);
+    wss.handleUpgrade(req, socket, head, (conn) => {
+      if (closing) {
+        conn.close(CLOSE_GOING_AWAY, "server shutting down");
+        return;
+      }
+      if (roomId === null) {
+        conn.close(CLOSE_INVALID_ROOM, "invalid room");
+        return;
+      }
+      setupConnection(conn, rooms.get(roomId));
+    });
+  });
+
+  function setupConnection(conn: WebSocket, room: Room): void {
+    room.conns.set(conn, new Set());
+    alive.set(conn, true);
+
+    // ws emits 'error' for protocol violations (e.g. an oversized frame)
+    // and then closes the socket itself; cleanup happens on 'close'.
+    conn.on("error", () => {});
+    conn.on("pong", () => alive.set(conn, true));
+
+    conn.on("message", (data, isBinary) => {
+      try {
+        if (!isBinary) throw new Error("Text frames are not supported");
+        handleMessage(room, conn, toBytes(data));
+      } catch (err) {
+        log(
+          `ws-server: closing a connection in room ${room.id}: ${describeError(err)}`,
+        );
+        conn.close(CLOSE_UNSUPPORTED, "unsupported message");
+      }
+    });
+
+    conn.on("close", () => {
+      const controlled = room.conns.get(conn);
+      room.conns.delete(conn);
+      if (controlled && controlled.size > 0) {
+        removeAwarenessStates(room.awareness, [...controlled], null);
+      }
+      rooms.release(room);
+    });
+
+    send(conn, encodeSyncStep1(room.doc));
+    const states = room.awareness.getStates();
+    if (states.size > 0) {
+      send(conn, encodeAwareness(room.awareness, [...states.keys()]));
+    }
+  }
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(port, () => {
+        server.off("error", reject);
+        resolve();
+      });
+    });
+  } catch (err) {
+    wss.close();
+    rooms.destroy();
+    throw err;
+  }
+
+  const heartbeat = setInterval(() => {
+    for (const conn of wss.clients) {
+      if (!alive.get(conn)) {
+        conn.terminate();
+        continue;
+      }
+      alive.set(conn, false);
+      try {
+        conn.ping();
+      } catch {
+        conn.terminate();
+      }
+    }
+  }, heartbeatMs);
+
+  function closeConn(conn: WebSocket): Promise<void> {
+    if (conn.readyState === WebSocket.CLOSED) return Promise.resolve();
+    return new Promise((resolve) => {
+      const force = setTimeout(() => conn.terminate(), CLOSE_GRACE_MS);
+      conn.once("close", () => {
+        clearTimeout(force);
+        resolve();
+      });
+      conn.close(CLOSE_GOING_AWAY, "server shutting down");
+    });
+  }
+
+  async function shutdown(): Promise<void> {
+    clearInterval(heartbeat);
+    // Stop accepting TCP connections first; the callback fires once every
+    // remaining connection has ended.
+    const httpClosed = new Promise<void>((resolve) =>
+      server.close(() => resolve()),
+    );
+    // Re-read the live set until it is empty, in case an upgrade that was
+    // already in flight completed after the first pass.
+    while (wss.clients.size > 0) {
+      await Promise.all([...wss.clients].map(closeConn));
+    }
+    await new Promise<void>((resolve) => wss.close(() => resolve()));
+    server.closeAllConnections();
+    await httpClosed;
+    rooms.destroy();
+  }
+
+  return {
+    port: (server.address() as AddressInfo).port,
+    rooms,
+    close() {
+      closing ??= shutdown();
+      return closing;
+    },
+  };
+}

@@ -7,7 +7,7 @@ import { CUSTOM_DELETED_KIND, parseCustomKind, type ComponentDef } from "../../d
 import { ROLE_LABELS } from "../../domain/roles";
 import { GROUP_KIND, NOTE_KIND, type NodeDataField } from "../../domain/topology";
 import { DrawingSvg } from "../../drawing/DrawingSvg";
-import { useComponentDefs } from "../../hooks/useComponentDefs";
+import { useComponentDef } from "../../hooks/useComponentDefs";
 import { useBoard } from "../editor/BoardContext";
 import { NumberField, TextField } from "./fields";
 
@@ -52,9 +52,8 @@ export function NodeInspector({ node, onEditDef }: { node: FlowNode; onEditDef: 
   const { doc, endGesture } = useBoard();
   const { data, id } = node;
   const isComponent = data.kind !== NOTE_KIND && data.kind !== GROUP_KIND;
-  const defs = useComponentDefs(doc);
   const defId = parseCustomKind(data.kind);
-  const def = defId === null ? undefined : defs.find((d) => d.id === defId);
+  const def = useComponentDef(defId);
   const defDeleted = data.kind === CUSTOM_DELETED_KIND || (defId !== null && !def);
 
   const save = (field: NodeDataField, value: unknown) => {

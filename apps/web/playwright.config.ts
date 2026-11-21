@@ -1,13 +1,29 @@
+import path from "node:path";
 import { defineConfig, devices } from "@playwright/test";
+
+const reuseExistingServer = !process.env.CI;
+// The repo root (this config lives in apps/web), so the `-w` workspace paths resolve.
+const repoRoot = path.resolve(__dirname, "../..");
 
 export default defineConfig({
   testDir: "e2e",
   use: { baseURL: "http://localhost:3100" },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
-  webServer: {
-    // Serves the production build: run `npm run build` before `npm run e2e`.
-    command: "npm run start -- -p 3100",
-    url: "http://localhost:3100",
-    reuseExistingServer: !process.env.CI,
-  },
+  // Both serve production builds: run `npm run build` (all workspaces) before `npm run e2e`.
+  webServer: [
+    {
+      command: "npm run start -w apps/ws-server",
+      cwd: repoRoot,
+      env: { WS_PORT: "1334" },
+      url: "http://localhost:1334/health",
+      reuseExistingServer,
+    },
+    {
+      command: "npm run start -w apps/web -- -p 3100",
+      cwd: repoRoot,
+      env: { WS_URL: "ws://localhost:1334" },
+      url: "http://localhost:3100",
+      reuseExistingServer,
+    },
+  ],
 });

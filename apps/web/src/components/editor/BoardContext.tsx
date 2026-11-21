@@ -1,43 +1,63 @@
 "use client";
 
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import type { Awareness } from "y-protocols/awareness";
+import type { WebsocketProvider } from "y-websocket";
 import type * as Y from "yjs";
+import { createDefsStore, type DefsStore } from "../../doc/defsStore";
 import { createFlowStore, type FlowStore } from "../../doc/flowStore";
 import { createBoardUndoManager, createGestureController, type GestureController } from "../../doc/undo";
+import type { AwarenessState } from "../../presence/awarenessState";
+import { loadIdentity, sessionStorageOrNull } from "../../presence/identity";
 
 /**
  * `undo` is null until the provider's effect has run (it registers doc
  * listeners, so it is never created during render). Undo/redo callers treat
  * null as "not ready" and no-op; the gesture helpers no-op too.
+ * `provider`/`awareness` are null when the doc isn't synced (e.g. a bare mount).
  */
 export type Board = {
   doc: Y.Doc;
   store: FlowStore;
+  /** The board's valid component definitions; read through useComponentDefs / useComponentDef. */
+  defs: DefsStore;
   undo: Y.UndoManager | null;
+  provider: WebsocketProvider | null;
+  awareness: Awareness | null;
 } & GestureController;
 
 const BoardContext = createContext<Board | null>(null);
 
 /**
- * Owns the flow store + undo manager for one Y.Doc.
- * - The flow store is safe to create during render: it attaches doc observers
- *   only while it has subscribers, so an abandoned render leaks nothing.
+ * Owns the flow store, defs store + undo manager for one Y.Doc.
+ * - The flow and defs stores are safe to create during render: they attach doc
+ *   observers only while they have subscribers, so an abandoned render leaks nothing.
  * - The undo manager registers doc listeners, so it lives in an effect and is
  *   destroyed on unmount / doc change.
  */
-export function BoardProvider({ doc, children }: { doc: Y.Doc; children: ReactNode }) {
-  // Service object only (never nodes/edges), keyed by doc; lazy init so it is created once per doc.
-  const [storeState, setStoreState] = useState(() => ({ doc, store: createFlowStore(doc) }));
-  let store = storeState.store;
+export function BoardProvider({
+  doc,
+  provider = null,
+  children,
+}: {
+  doc: Y.Doc;
+  provider?: WebsocketProvider | null;
+  children: ReactNode;
+}) {
+  // Service objects only (never nodes/edges), keyed by doc; lazy init so they are created once per doc.
+  const [storeState, setStoreState] = useState(() => createStores(doc));
+  let { store, defs } = storeState;
   if (storeState.doc !== doc) {
-    // Doc changed: replace the store during render (safe: observers attach lazily on subscribe).
-    store = createFlowStore(doc);
-    setStoreState({ doc, store });
+    // Doc changed: replace the stores during render (safe: observers attach lazily on subscribe).
+    const next = createStores(doc);
+    ({ store, defs } = next);
+    setStoreState(next);
   }
   // Service object only (never nodes/edges); set from the effect that owns it.
   const [undoState, setUndoState] = useState<{ doc: Y.Doc; undo: Y.UndoManager } | null>(null);
 
   useEffect(() => () => store.destroy(), [store]);
+  useEffect(() => () => defs.destroy(), [defs]);
 
   useEffect(() => {
     const undo = createBoardUndoManager(doc);
@@ -46,9 +66,38 @@ export function BoardProvider({ doc, children }: { doc: Y.Doc; children: ReactNo
     return () => undo.destroy();
   }, [doc]);
 
+  // Announce this tab's identity as soon as the awareness exists; the cursor starts unknown.
+  // Presence lives only in awareness, never in the Y.Doc.
+  const awareness = provider?.awareness ?? null;
+  useEffect(() => {
+    if (!awareness) return;
+    const { name, color } = loadIdentity(sessionStorageOrNull());
+    awareness.setLocalState({ user: { name, color }, cursor: null } satisfies AwarenessState);
+  }, [awareness]);
+
   const undo = undoState?.doc === doc ? undoState.undo : null;
-  const board = useMemo<Board>(() => ({ doc, store, undo, ...createGestureController(undo) }), [doc, store, undo]);
+  const gestures = useMemo(() => createGestureController(undo, store.flush), [undo, store]);
+  // Unmount, or the undo manager being replaced/destroyed: never leave a drag's suspended capture timeout behind.
+  useEffect(() => () => gestures.dispose(), [gestures]);
+  const board = useMemo<Board>(
+    () => ({
+      doc,
+      store,
+      defs,
+      undo,
+      provider,
+      awareness,
+      endGesture: gestures.endGesture,
+      beginContinuousGesture: gestures.beginContinuousGesture,
+      endContinuousGesture: gestures.endContinuousGesture,
+    }),
+    [doc, store, defs, undo, provider, awareness, gestures],
+  );
   return <BoardContext.Provider value={board}>{children}</BoardContext.Provider>;
+}
+
+function createStores(doc: Y.Doc) {
+  return { doc, store: createFlowStore(doc), defs: createDefsStore(doc) };
 }
 
 export function useBoard(): Board {

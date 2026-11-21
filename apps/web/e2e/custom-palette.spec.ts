@@ -168,17 +168,24 @@ test("delete unused: no confirm, the item disappears at once", async ({ page }) 
   await expect(page.getByTestId("palette-custom-section")).toBeVisible();
 });
 
-test("def removed mid-drag: the drop is skipped with a toast and the drag ends cleanly", async ({ page }) => {
+test("def removed mid-drag: the drop is skipped with a toast and the drag ends cleanly", async ({ page, browser }) => {
   const id = await createDef(page, "Short-lived");
+  // A peer in the same room deletes the def while the drag is in flight
+  // (Ctrl+Z is ignored mid-drag, so the local user can't remove it).
+  const peerContext = await browser.newContext();
+  const peer = await peerContext.newPage();
+  await peer.goto(page.url());
+  await expect(peer.getByTestId(`palette-item-custom:${id}`)).toBeVisible();
   const from = await centre(page.getByTestId(`palette-item-custom:${id}`));
   const c = await centre(page.locator(".react-flow"));
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   await page.mouse.move(from.x + 20, from.y + 5, { steps: 4 });
   await expect(page.getByTestId("palette-ghost")).toBeVisible();
-  // Undo the def's creation while the drag is in flight.
-  await page.keyboard.press("ControlOrMeta+z");
+  await peer.getByTestId(`palette-item-menu-${id}`).click();
+  await peer.getByTestId(`palette-item-delete-${id}`).click();
   await expect(customItems(page)).toHaveCount(0);
+  await peerContext.close();
   await page.mouse.move(c.x, c.y, { steps: 12 });
   await page.mouse.up();
 
