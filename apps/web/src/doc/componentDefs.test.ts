@@ -53,6 +53,23 @@ describe("component definitions", () => {
     expect(getDefsMap(doc).get(id)!.name).toBe("Ledger");
   });
 
+  it("duplicateComponentDef keeps ' copy' on long names, so the copy never equals the original", () => {
+    const doc = new Y.Doc();
+    const copyNameOf = (name: string) => {
+      const copy = duplicateComponentDef(doc, save(doc, { name, description: "", actsLike: "other", drawing: [] }))!;
+      return getDefsMap(doc).get(copy)!.name;
+    };
+    for (const name of ["x".repeat(60), `${"x".repeat(54)} ${"z".repeat(5)}`, "y".repeat(57)]) {
+      const copyName = copyNameOf(name);
+      expect(copyName).not.toBe(name);
+      expect(copyName.endsWith(" copy")).toBe(true);
+      expect(copyName.length).toBeLessThanOrEqual(60);
+    }
+    expect(copyNameOf("x".repeat(60))).toBe(`${"x".repeat(55)} copy`);
+    // A space left at the cut is trimmed rather than doubled.
+    expect(copyNameOf(`${"x".repeat(54)} ${"z".repeat(5)}`)).toBe(`${"x".repeat(54)} copy`);
+  });
+
   it("duplicateComponentDef creates '<name> copy' with a new id, truncated to 60 chars", () => {
     const doc = new Y.Doc();
     const id = save(doc, { name: "Ledger", description: "d", actsLike: "queue", drawing: [RECT] });
@@ -63,7 +80,7 @@ describe("component definitions", () => {
 
     const long = save(doc, { name: "y".repeat(58), description: "", actsLike: "other", drawing: [] });
     const longCopy = duplicateComponentDef(doc, long)!;
-    expect(getDefsMap(doc).get(longCopy)!.name).toBe(`${"y".repeat(58)} c`);
+    expect(getDefsMap(doc).get(longCopy)!.name).toBe(`${"y".repeat(55)} copy`);
     expect(duplicateComponentDef(doc, "missing")).toBeNull();
   });
 

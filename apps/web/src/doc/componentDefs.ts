@@ -33,11 +33,17 @@ export function saveComponentDef(
   return { ok: true, id };
 }
 
-/** Copy a definition as "<name> copy" (truncated to 60 chars). Returns the new id, or null if `id` is unknown. */
+const COPY_SUFFIX = " copy";
+
+/**
+ * Copy a definition as "<name> copy", cutting the name (not the suffix) to stay
+ * within 60 chars. Returns the new id, or null if `id` is unknown.
+ */
 export function duplicateComponentDef(doc: Y.Doc, id: string, origin: unknown = LOCAL_ORIGIN): string | null {
   const def = getBoardMaps(doc).componentDefs.get(id);
   if (!def) return null;
-  const copy = { ...structuredClone(def), id: undefined, name: `${def.name} copy`.slice(0, MAX_NAME) };
+  const name = `${def.name.slice(0, MAX_NAME - COPY_SUFFIX.length).trimEnd()}${COPY_SUFFIX}`;
+  const copy = { ...structuredClone(def), id: undefined, name };
   const r = saveComponentDef(doc, copy, origin);
   return r.ok ? r.id : null;
 }
