@@ -138,15 +138,15 @@ A log of non-obvious technical decisions: what the situation was, what was caugh
 ## 2026-11-21 — Custom kinds resolve through one function (`resolveKind`)
 
 **Context:** A node's `kind` can be a built-in, `custom:<id>`, or the fallback `customDeleted`; role, label and icon all depend on which.
-**Caught:** Resolving in several places (import validation, flow store, inspector) would let them disagree about what a kind means, and a stale snapshot of the defs would show an old name after an edit.
-**Fix:** `resolveKind` is the single path. It accepts any map-like `get`, so the flow store resolves against the live `Y.Map` of defs (no stale snapshot) and `parseTopology` resolves against a plain `Map`.
-**Why:** One definition of "what is this node" for import, render and inspector, always reading current data.
+**Caught:** Resolving in several places (import validation, export, node creation, rendering) would let them disagree about what a kind means, and a stale snapshot of the defs would show an old name after an edit.
+**Fix:** `resolveKind` is the single path, called from `domain/topology.ts` (import validation), `doc/topology.ts` (export roles), `doc/nodes.ts` (`addNode`) and `doc/flowStore.ts` (render data). It accepts any map-like `get`, so the flow store resolves against the live `Y.Map` of defs (no stale snapshot) and `parseTopology` resolves against a plain `Map`. The inspector does not resolve kinds itself: it reads the flow store's resolved node data and the defs from `useComponentDefs`.
+**Why:** One definition of "what is this node" for import, export and render, always reading current data.
 
 ## 2026-11-21 — Deleting a definition converts instances to `customDeleted` instead of blocking
 
 **Context:** A def can be deleted while nodes on the board still use it.
 **Caught:** Blocking deletion forces users to hunt down every instance first; dropping the instances silently destroys work; leaving dangling `custom:<id>` kinds breaks render and export.
-**Fix:** After a confirm that states the instance count, the def is removed and its instances become `customDeleted` (keeping label, role and position, shown with a "Custom (deleted)" chip), all in one undo step.
+**Fix:** After a confirm that states the instance count, the def is removed and its instances become `customDeleted` (keeping label, data and position; role becomes `other`; shown with a "Custom (deleted)" chip), all in one undo step.
 **Why:** Nothing is lost, the board stays valid, and undo restores the def and its instances together.
 
 ## 2026-11-21 — Drawings are vector JSON rendered with seeded roughjs, not raster
@@ -176,3 +176,24 @@ A log of non-obvious technical decisions: what the situation was, what was caugh
 **Caught:** React's `stopPropagation` was not enough because React Flow listens on `document`, and keys also leaked when focus dropped to `<body>` after a click on a non-focusable area.
 **Fix:** Handlers call `nativeEvent.stopImmediatePropagation`, a window capture-phase listener intercepts keys while the modal is open, and focus is contained inside the modal. This is shared by the dialog and the delete confirm in `useModalContainment`.
 **Why:** Modal keyboard input stays in the modal however focus moves.
+
+## 2026-11-21 — A palette drop re-checks the kind before writing
+
+**Context:** A palette drag carries a kind string from pointer-down to release; for a custom kind the definition can disappear in between (Ctrl+Z of its creation mid-drag, or a peer deleting it).
+**Caught:** The drop called `addNode` unguarded, which throws "Unknown node kind" for a missing def. The throw skipped the cleanup after it, so the drag ghost stayed on screen, the document listeners stayed attached and the closing `endGesture()` never ran.
+**Fix:** `dropAt` resolves the kind against the current defs first and, if it no longer resolves, skips the drop and shows "That component was deleted"; the keyboard path (`addAtViewportCentre`) goes through the same check. The pointer-up handler ends the drag in a `finally`, so cleanup runs whatever the drop does.
+**Why:** A drag must always end cleanly, and a vanished definition is an expected collaborative race, not an error.
+
+## 2026-11-21 — The drawing pad thins pen points and shows the byte budget
+
+**Context:** Drawings are limited to 200 shapes and 20 KB of JSON, and the pad recorded one pen point per pointer move.
+**Caught:** A few slow or a dozen ordinary pen strokes used up the 20 KB budget, and the user only found out when Save failed, because the pad status showed the shape count alone. A slow stroke also froze silently at 500 points.
+**Fix:** Pen points closer than 0.75 box units to the previous kept point are dropped. The pad status shows shapes and bytes ("12/200 · 14.2/20 KB", measured with `drawingBytes`, the same UTF-8 JSON length `DrawingSchema` checks), turning to the danger colour from 90% of the budget or at the shape limit. A stroke that reaches 500 points continues as a new pen shape from its last point, and the whole stroke is still one pad undo step; at the shape limit it stops growing and flags the limit.
+**Why:** The budget is visible while drawing, a stroke never freezes, and ordinary drawings stay far below the limits.
+
+## 2026-11-21 — A delete racing a peer's save can resurrect an empty definition (known limitation)
+
+**Context:** Deleting a def removes it from the `componentDefs` Y.Map and converts its instances to `customDeleted` in one transaction; saving a def replaces its map entry whole.
+**Caught:** If one peer deletes a def while another concurrently saves (edits) the same def id, Yjs resolves the concurrent map set over the delete, so the def comes back, but its instances have already become `customDeleted` and stay that way: the def is resurrected with zero instances.
+**Fix:** None in Phase 1b. Export stays valid (the def is a well-formed entry and the converted nodes export as `customDeleted`), and the user can delete the empty def again. Phase 2's concurrency tests will cover this race and decide whether a fix is needed.
+**Why:** The outcome is untidy but loses no work and never breaks the board, and the race needs two peers acting on the same def in the same moment.
