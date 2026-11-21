@@ -13,7 +13,7 @@ import { resolveKind, type KindVisual, type ResolvedKind } from "../domain/kinds
 import type { Role } from "../domain/roles";
 import { GROUP_KIND, NOTE_KIND, isConnectableKind, type EdgeKind } from "../domain/topology";
 import { getBoardMaps } from "./board";
-import { readEdge, readNodeData, readNodeFields, readNodeMap, validDefs } from "./guards";
+import { readEdge, readNodeData, readNodeFields, readNodeId, readNodeMap, validDefs } from "./guards";
 import { addEdge, removeEdges } from "./edges";
 import { moveNode, removeNodes } from "./nodes";
 import { LOCAL_ORIGIN } from "./origins";
@@ -95,7 +95,7 @@ export function createFlowStore(doc: Y.Doc, opts: { schedule?: FrameScheduler } 
   const schedule = opts.schedule ?? animationFrame;
   const { nodes, edges, componentDefs } = getBoardMaps(doc);
   // Live view: builds always resolve against the doc's current valid defs.
-  const defs = validDefs(componentDefs as Y.Map<unknown>);
+  const defs = validDefs(componentDefs);
 
   // Ephemeral per-user layer (never in the doc).
   const nodeEph = new Map<string, NodeEphemeral>();
@@ -110,7 +110,8 @@ export function createFlowStore(doc: Y.Doc, opts: { schedule?: FrameScheduler } 
   let nodesDirty = true;
   let edgesDirty = true;
 
-  const nodeMap = (id: string) => readNodeMap(nodes.get(id));
+  // Like export, the canvas skips entries under keys that are not element ids.
+  const nodeMap = (id: string) => (readNodeId(id) === null ? null : readNodeMap(nodes.get(id)));
   const isGroup = (id: string) => {
     const n = nodeMap(id);
     return !!n && readNodeFields(n).kind === GROUP_KIND;
@@ -311,7 +312,7 @@ export function createFlowStore(doc: Y.Doc, opts: { schedule?: FrameScheduler } 
     refreshEdges(ev.keysChanged);
     notify();
   };
-  const onDefs = (ev: Y.YMapEvent<ComponentDef>) => {
+  const onDefs = (ev: Y.YMapEvent<unknown>) => {
     const ids = new Set<string>();
     for (const defId of ev.keysChanged) {
       const kind = customKind(defId);

@@ -12,7 +12,7 @@ const MAX_NAME = 60;
  * skipped). Values are shared, memoised objects: do not mutate.
  */
 export function getDefsMap(doc: Y.Doc): ReadonlyMap<string, ComponentDef> {
-  const map = getBoardMaps(doc).componentDefs as Y.Map<unknown>;
+  const map = getBoardMaps(doc).componentDefs;
   const defs = validDefs(map);
   const out = new Map<string, ComponentDef>();
   for (const id of map.keys()) {
@@ -51,7 +51,7 @@ const COPY_SUFFIX = " copy";
  * within 60 chars. Returns the new id, or null if `id` is unknown.
  */
 export function duplicateComponentDef(doc: Y.Doc, id: string, origin: unknown = LOCAL_ORIGIN): string | null {
-  const def = validDefs(getBoardMaps(doc).componentDefs as Y.Map<unknown>).get(id);
+  const def = validDefs(getBoardMaps(doc).componentDefs).get(id);
   if (!def) return null;
   const name = `${def.name.slice(0, MAX_NAME - COPY_SUFFIX.length).trimEnd()}${COPY_SUFFIX}`;
   const copy = { ...structuredClone(def), id: undefined, name };

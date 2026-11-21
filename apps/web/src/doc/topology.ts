@@ -3,7 +3,7 @@ import { CUSTOM_DELETED_KIND } from "../domain/componentDefs";
 import { resolveKind } from "../domain/kinds";
 import { GROUP_KIND, NOTE_KIND, isConnectableKind, type Topology, TopologyEdge, TopologyNode } from "../domain/topology";
 import { getBoardMaps } from "./board";
-import { readEdge, readNodeData, readNodeFields, readNodeMap, type NodeFields } from "./guards";
+import { readEdge, readNodeData, readNodeFields, readNodeId, readNodeMap, type NodeFields } from "./guards";
 import { IMPORT_ORIGIN } from "./origins";
 import { getDefsMap } from "./componentDefs";
 import { createNodeMap } from "./nodes";
@@ -28,8 +28,8 @@ export function docToTopology(doc: Y.Doc): Topology {
   const fields = new Map<string, NodeFields>();
   const nodeMaps = new Map<string, Y.Map<unknown>>();
   nodes.forEach((value, id) => {
-    // A non-map entry from a peer is not a node: skip it.
-    const node = readNodeMap(value);
+    // A non-map entry, or one under a key that is not an element id, is not a node: skip it.
+    const node = readNodeId(id) === null ? null : readNodeMap(value);
     if (!node) return;
     nodeMaps.set(id, node);
     fields.set(id, readNodeFields(node));

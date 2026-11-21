@@ -223,7 +223,7 @@ A log of non-obvious technical decisions: what the situation was, what was caugh
 
 **Context:** The ws-server keeps each room's `Y.Doc` in memory, and Phase 2 has no persistence.
 **Caught:** Rooms created by visitors accumulate forever, so memory grows without bound.
-**Fix:** A room with no connected clients is dropped after 10 minutes.
+**Fix:** A room with no connected clients is dropped after 10 minutes. A client that rejoins within that window cancels the pending drop, so the room and its doc survive.
 **Why:** This bounds memory until Phase 4 adds persistence, and the cost is that a room abandoned for 10 minutes starts empty, which is acceptable before persistence exists.
 
 ## 2026-11-21 — Invalid rooms close with code 4400 so clients stop retrying
@@ -313,9 +313,9 @@ A log of non-obvious technical decisions: what the situation was, what was caugh
 ## 2026-11-21 — Docs over 5 MiB cannot resync (known limitation)
 
 **Context:** The ws-server sets `maxPayload` to 5 MiB.
-**Caught:** A doc whose Yjs encoding exceeds that is rejected on resync with close 1009, which y-websocket treats as permanent, so that client stops syncing.
-**Fix:** None. Boards are far below this size (drawings are capped at 20 KB each).
-**Why:** Raising the limit only moves the cliff; real fix is chunked sync, which Phase 4 persistence can revisit.
+**Caught:** A doc whose Yjs encoding exceeds that is rejected on resync with close 1009. y-websocket's default `shouldReconnect` only treats 4400–4499 as permanent, and each attempt completes the server's sync step 2 first, which resets the backoff. The client therefore reconnected and re-uploaded the whole doc in a loop: a probe saw 17 connect/close cycles in 4 s (about 25 MiB/s of upload).
+**Fix:** The provider gets `shouldReconnect` from `sync/reconnect.ts`, which also stops on 1009 (message too big) and 1003 (unsupported data). The provider then emits `closed`, so the badge shows Offline and the board keeps working locally; the same probe now sees one connect and one close. Oversized docs still cannot sync.
+**Why:** Retrying can never succeed and only floods the server. Raising the limit only moves the cliff; the real fix is chunked sync, which Phase 4 persistence can revisit. Boards are far below this size (drawings are capped at 20 KB each).
 
 ## 2026-11-21 — An unknown non-custom kind exports as `customDeleted` (known limitation)
 
@@ -330,3 +330,10 @@ A log of non-obvious technical decisions: what the situation was, what was caugh
 **Caught:** Pressing Delete mid-drag calls it, so the rest of the drag lands in a second undo step.
 **Fix:** None; the board stays consistent and both steps undo cleanly.
 **Why:** Deleting while dragging is rare, and the result is a harmless extra undo step.
+
+## 2026-11-21 — Node keys that are not element ids are skipped on read
+
+**Context:** Node ids are the keys of the `nodes` map, and export requires each to match `ELEMENT_ID` (`^[A-Za-z0-9_-]{1,64}$`).
+**Caught:** The read guards validated node values but not their keys. A peer's `nodes.set("bad id!", …)` or a 65-character key rendered on the canvas, while export emitted that id and failed `parseTopology`.
+**Fix:** `readNodeId` checks the key, and both `docToTopology` and the flow store skip nodes whose key fails it, so canvas and export agree. Edges to such a node drop through the existing dangling-endpoint check, and a child of such a group is freed. Edge and def keys were already covered: their records must carry an `ELEMENT_ID` id equal to the key.
+**Why:** Export must always pass `parseTopology`, and the canvas should never show a node that export leaves out.

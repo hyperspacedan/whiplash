@@ -17,7 +17,7 @@ describe("defs store", () => {
     const doc = new Y.Doc();
     save(doc, "Zebra");
     save(doc, "Alpha");
-    const raw = getBoardMaps(doc).componentDefs as Y.Map<unknown>;
+    const raw = getBoardMaps(doc).componentDefs;
     doc.transact(() => {
       raw.set("bad", { id: "bad", name: 7 });
       raw.set("misfiled", { id: "other", name: "M", description: "", actsLike: "database", drawing: [RECT] });

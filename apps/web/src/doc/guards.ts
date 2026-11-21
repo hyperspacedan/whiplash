@@ -1,6 +1,6 @@
 import * as Y from "yjs";
 import { CUSTOM_DELETED_KIND, ComponentDefSchema, type ComponentDef } from "../domain/componentDefs";
-import { NodeDataSchema, TopologyEdgeSchema, type NodeData } from "../domain/topology";
+import { ELEMENT_ID, NodeDataSchema, TopologyEdgeSchema, type NodeData } from "../domain/topology";
 import type { EdgeRecord, Size, XY } from "./board";
 
 /*
@@ -47,6 +47,15 @@ export function readEdge(value: unknown): EdgeRecord | null {
     edgeMemo.set(value, edge);
   }
   return edge;
+}
+
+/**
+ * The key if it is a valid element id, else null. A peer can store a node
+ * under any string, but only element ids can be exported, so canvas and
+ * export both skip the rest.
+ */
+export function readNodeId(key: string): string | null {
+  return ELEMENT_ID.safeParse(key).success ? key : null;
 }
 
 /** The value if it is a node Y.Map, else null (a peer may store anything under a node id). */

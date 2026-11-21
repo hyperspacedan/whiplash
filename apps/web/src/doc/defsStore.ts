@@ -23,7 +23,7 @@ export type DefsStore = {
  * side effects. Only valid defs are ever exposed (a peer may write anything).
  */
 export function createDefsStore(doc: Y.Doc): DefsStore {
-  const map = getBoardMaps(doc).componentDefs as Y.Map<unknown>;
+  const map = getBoardMaps(doc).componentDefs;
   const lookup = validDefs(map);
   const listeners = new Set<() => void>();
   let snapshot: ComponentDef[] | null = null;

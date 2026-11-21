@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import type { Shape } from "../domain/shapes";
 import { getBoardMaps } from "./board";
-import { readDef, readEdge, readNodeData, readNodeFields, readNodeMap, validDefs } from "./guards";
+import { readDef, readEdge, readNodeData, readNodeFields, readNodeId, readNodeMap, validDefs } from "./guards";
 
 const RECT: Shape = { id: "s1", type: "rect", seed: 1, stroke: "ink", width: "thin", x: 10, y: 10, w: 50, h: 40, fill: false };
 const goodDef = () => ({ id: "d1", name: "Ledger", description: "", actsLike: "database", drawing: [RECT] });
@@ -41,7 +41,7 @@ describe("readDef", () => {
 describe("validDefs", () => {
   it("hides invalid defs and defs stored under another id", () => {
     const doc = new Y.Doc();
-    const map = getBoardMaps(doc).componentDefs as Y.Map<unknown>;
+    const map = getBoardMaps(doc).componentDefs;
     map.set("d1", goodDef());
     map.set("bad", { id: "bad", name: "" });
     map.set("other", goodDef()); // stored id 'd1' does not match key 'other'
@@ -95,6 +95,16 @@ describe("readNodeData", () => {
     expect(readNodeData(node.get("data"))).toMatchObject({ label: "n", text: "hello" });
     expect(readNodeData(undefined)).toEqual({ label: "", rps: null, capacityRps: null, replicas: 1, notes: "" });
     expect(readNodeData("garbage")).toEqual({ label: "", rps: null, capacityRps: null, replicas: 1, notes: "" });
+  });
+});
+
+describe("readNodeId", () => {
+  it("accepts element ids and rejects any other key", () => {
+    expect(readNodeId("n_1-A")).toBe("n_1-A");
+    expect(readNodeId("x".repeat(64))).toBe("x".repeat(64));
+    expect(readNodeId("x".repeat(65))).toBeNull();
+    expect(readNodeId("bad id!")).toBeNull();
+    expect(readNodeId("")).toBeNull();
   });
 });
 

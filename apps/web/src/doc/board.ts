@@ -1,5 +1,4 @@
 import type * as Y from "yjs";
-import type { ComponentDef } from "../domain/componentDefs";
 import type { EdgeKind } from "../domain/topology";
 
 export type EdgeRecord = {
@@ -26,12 +25,13 @@ export function getBoardMaps(doc: Y.Doc): {
   /** Values should be EdgeRecords, but a peer can write anything: read through readEdge. */
   edges: Y.Map<unknown>;
   meta: Y.Map<unknown>;
-  componentDefs: Y.Map<ComponentDef>;
+  /** Values should be ComponentDefs, but a peer can write anything: read through readDef/validDefs. */
+  componentDefs: Y.Map<unknown>;
 } {
   return {
     nodes: doc.getMap("nodes"),
     edges: doc.getMap("edges"),
     meta: doc.getMap("meta"),
-    componentDefs: doc.getMap("componentDefs") as Y.Map<ComponentDef>,
+    componentDefs: doc.getMap("componentDefs"),
   };
 }

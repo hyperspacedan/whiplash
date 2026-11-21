@@ -59,7 +59,7 @@ describe("two-doc concurrency", () => {
     const { nodes, componentDefs } = getBoardMaps(b);
     b.transact(() => {
       // Invalid def (pen shape without points) plus an instance of it.
-      (componentDefs as Y.Map<unknown>).set("bad", {
+      componentDefs.set("bad", {
         id: "bad",
         name: "Broken",
         description: "",
@@ -213,6 +213,58 @@ describe("two-doc concurrency", () => {
     const t = expectValidExport(a);
     expect(t.nodes.map((n) => n.kind)).toEqual(["redis"]);
     expect(store.getSnapshot().nodes.map((n) => n.data.kind)).toEqual(["redis"]);
+    store.destroy();
+  });
+
+  it("node keys that are not element ids: canvas and export both skip them, and their edges drop", () => {
+    const a = seed({ nodes: [node("s", "postgres", { role: "database" })] });
+    const store = createFlowStore(a, { schedule: () => () => {} });
+    store.subscribe(() => {});
+    const b = fork(a);
+    const { nodes, edges } = getBoardMaps(b);
+    const long = "x".repeat(65);
+    b.transact(() => {
+      for (const id of ["bad id!", long]) {
+        const n = new Y.Map<unknown>();
+        nodes.set(id, n);
+        n.set("kind", "redis");
+        n.set("position", { x: 5, y: 5 });
+        n.set("data", new Y.Map());
+      }
+      // A group under a bad key is not a valid parent either.
+      const g = new Y.Map<unknown>();
+      nodes.set("bad group", g);
+      g.set("kind", "group");
+      g.set("size", { w: 100, h: 100 });
+      const child = new Y.Map<unknown>();
+      nodes.set("child", child);
+      child.set("kind", "redis");
+      child.set("parentId", "bad group");
+      edges.set("e1", { id: "e1", source: "s", target: "bad id!", kind: "traffic" });
+      edges.set("e2", { id: "e2", source: long, target: "s", kind: "traffic" });
+      // Edge and def keys are already enforced: their records' ids must be element ids equal to the key.
+      edges.set("bad edge!", { id: "bad edge!", source: "s", target: "child", kind: "traffic" });
+      getBoardMaps(b).componentDefs.set(long, {
+        id: long,
+        name: "Long",
+        description: "",
+        actsLike: "cache",
+        drawing: [RECT],
+      });
+    });
+    sync(a, b);
+
+    const t = expectValidExport(a);
+    expect(t.nodes.map((n) => n.id)).toEqual(["child", "s"]);
+    expect(t.nodes.find((n) => n.id === "child")!.parentId).toBeNull();
+    expect(t.edges).toEqual([]);
+    expect(t.componentDefs).toEqual([]);
+    const snap = store.getSnapshot();
+    expect(snap.nodes.map((n) => n.id).sort()).toEqual(["child", "s"]);
+    expect(snap.nodes.find((n) => n.id === "child")!.parentId).toBeUndefined();
+    expect(snap.edges).toEqual([]);
+    // A detached store (the full-sync path) agrees.
+    expect(createFlowStore(a).getSnapshot().nodes.map((n) => n.id).sort()).toEqual(["child", "s"]);
     store.destroy();
   });
 
