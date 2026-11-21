@@ -4,6 +4,7 @@ import { resolveKind } from "../domain/kinds";
 import { GROUP_KIND, NOTE_KIND, NodeDataSchema, type NodeDataField } from "../domain/topology";
 import { getBoardMaps, type Size, type XY } from "./board";
 import { getDefsMap } from "./componentDefs";
+import { readNodeFields } from "./guards";
 import { LOCAL_ORIGIN } from "./origins";
 
 const finiteXY = (p: XY) => Number.isFinite(p.x) && Number.isFinite(p.y);
@@ -105,7 +106,8 @@ export function updateNodeData(
   if (field === "text" && node.get("kind") !== NOTE_KIND) return { ok: false, error: "text is only valid on notes" };
   const r = NodeDataSchema.shape[field].safeParse(value);
   if (!r.success) return { ok: false, error: r.error.issues[0]?.message ?? "invalid value" };
-  const data = node.get("data") as Y.Map<unknown>;
+  const data = node.get("data");
+  if (!(data instanceof Y.Map)) return { ok: false, error: `node '${id}' has no data map` };
   doc.transact(() => data.set(field, r.data), origin);
   return { ok: true };
 }
@@ -119,8 +121,10 @@ export function setNodeParent(
 ): boolean {
   const { nodes } = getBoardMaps(doc);
   const node = nodes.get(id);
-  if (!node || node.get("kind") === GROUP_KIND || !finiteXY(position)) return false;
-  if (parentId !== null && !validParent(nodes, node.get("kind") as string, id, parentId)) return false;
+  if (!node || !finiteXY(position)) return false;
+  const { kind } = readNodeFields(node);
+  if (kind === GROUP_KIND) return false;
+  if (parentId !== null && !validParent(nodes, kind, id, parentId)) return false;
   doc.transact(() => {
     node.set("parentId", parentId);
     node.set("position", { x: position.x, y: position.y });
@@ -142,10 +146,9 @@ export function removeNodes(doc: Y.Doc, ids: string[], origin: unknown = LOCAL_O
     // Free surviving children of removed groups at absolute positions.
     nodes.forEach((child, childId) => {
       if (doomed.has(childId)) return;
-      const parentId = child.get("parentId") as string | null;
+      const { parentId, position: pos } = readNodeFields(child);
       if (parentId === null || !doomed.has(parentId)) return;
-      const parentPos = nodes.get(parentId)!.get("position") as XY;
-      const pos = child.get("position") as XY;
+      const parentPos = readNodeFields(nodes.get(parentId)!).position;
       child.set("position", { x: pos.x + parentPos.x, y: pos.y + parentPos.y });
       child.set("parentId", null);
     });

@@ -1,10 +1,19 @@
-import type { Connection, Edge, EdgeChange, Node, NodeChange } from "@xyflow/react";
+import type {
+  Connection,
+  Edge,
+  EdgeChange,
+  Node,
+  NodeChange,
+  NodeDimensionChange,
+  NodePositionChange,
+} from "@xyflow/react";
 import * as Y from "yjs";
 import { CUSTOM_DELETED_KIND, customKind, parseCustomKind, type ComponentDef } from "../domain/componentDefs";
 import { resolveKind, type KindVisual, type ResolvedKind } from "../domain/kinds";
 import type { Role } from "../domain/roles";
 import { GROUP_KIND, NOTE_KIND, isConnectableKind, type EdgeKind } from "../domain/topology";
-import { getBoardMaps, type EdgeRecord, type Size, type XY } from "./board";
+import { getBoardMaps, type EdgeRecord } from "./board";
+import { readEdge, readNodeData, readNodeFields, validDefs } from "./guards";
 import { addEdge, removeEdges } from "./edges";
 import { moveNode, removeNodes } from "./nodes";
 import { LOCAL_ORIGIN } from "./origins";
@@ -34,7 +43,31 @@ export interface FlowStore {
   onEdgesChange(changes: EdgeChange[]): void;
   onConnect(c: Connection): void;
   setSelection(nodeIds: string[], edgeIds: string[]): void;
+  /** Apply pending coalesced drag/resize writes now (gesture boundaries call this). */
+  flush(): void;
   destroy(): void;
+}
+
+/** Runs `cb` on the next frame; returns a function that cancels it. */
+export type FrameScheduler = (cb: () => void) => () => void;
+
+const animationFrame: FrameScheduler = (cb) => {
+  if (typeof requestAnimationFrame === "function") {
+    const handle = requestAnimationFrame(() => cb());
+    return () => cancelAnimationFrame(handle);
+  }
+  const handle = setTimeout(cb, 16);
+  return () => clearTimeout(handle);
+};
+
+/**
+ * Live drag and resize ticks: position changes (except a drag end) and resize
+ * previews. These wait for the next frame; every other change applies at once.
+ */
+function isCoalescible(c: NodeChange): c is NodePositionChange | NodeDimensionChange {
+  if (c.type === "position") return c.position !== undefined && c.dragging !== false;
+  if (c.type === "dimensions") return c.resizing === true;
+  return false;
 }
 
 type NodeEphemeral = {
@@ -58,10 +91,11 @@ function resolveForRender(kind: string, defs: Pick<ReadonlyMap<string, Component
   return { name: kind, role: null, description: "", visual: UNKNOWN_VISUAL };
 }
 
-export function createFlowStore(doc: Y.Doc): FlowStore {
+export function createFlowStore(doc: Y.Doc, opts: { schedule?: FrameScheduler } = {}): FlowStore {
+  const schedule = opts.schedule ?? animationFrame;
   const { nodes, edges, componentDefs } = getBoardMaps(doc);
-  // Live view: builds always resolve against the doc's current defs.
-  const defs: Pick<ReadonlyMap<string, ComponentDef>, "get"> = componentDefs;
+  // Live view: builds always resolve against the doc's current valid defs.
+  const defs = validDefs(componentDefs as Y.Map<unknown>);
 
   // Ephemeral per-user layer (never in the doc).
   const nodeEph = new Map<string, NodeEphemeral>();
@@ -107,33 +141,20 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
   function buildNode(id: string): FlowNode | undefined {
     const n = nodes.get(id);
     if (!n) return undefined;
-    const kind = n.get("kind") as string;
-    const rawParent = n.get("parentId") as string | null | undefined;
+    const { kind, position, parentId: rawParent, size } = readNodeFields(n);
     const parentId = rawParent && kind !== GROUP_KIND && isGroup(nodes.get(rawParent)) ? rawParent : undefined;
-    const d = ((n.get("data") as Y.Map<unknown> | undefined)?.toJSON() ?? {}) as Record<string, unknown>;
+    const { text, ...d } = readNodeData(n.get("data"));
     const resolved = resolveForRender(kind, defs);
-    const data: FlowNodeData = {
-      kind,
-      role: resolved.role,
-      name: resolved.name,
-      visual: resolved.visual,
-      label: (d.label as string) ?? "",
-      rps: (d.rps as number | null) ?? null,
-      capacityRps: (d.capacityRps as number | null) ?? null,
-      replicas: (d.replicas as number) ?? 1,
-      notes: (d.notes as string) ?? "",
-    };
-    if (kind === NOTE_KIND) data.text = (d.text as string) ?? "";
-    const pos = n.get("position") as XY;
+    const data: FlowNodeData = { kind, role: resolved.role, name: resolved.name, visual: resolved.visual, ...d };
+    if (kind === NOTE_KIND) data.text = text ?? "";
     const node: FlowNode = {
       id,
       type: kind === NOTE_KIND ? "note" : kind === GROUP_KIND ? "group" : "component",
-      position: { x: pos.x, y: pos.y },
+      position,
       data,
     };
     if (parentId) node.parentId = parentId;
     if (kind === GROUP_KIND) {
-      const size = n.get("size") as Size | null;
       if (size) {
         node.width = size.w;
         node.height = size.h;
@@ -154,8 +175,9 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
   }
 
   function buildEdge(id: string): FlowEdge | undefined {
-    const e = edges.get(id) as EdgeRecord | undefined;
-    if (!e) return undefined;
+    const e = readEdge(edges.get(id));
+    // An invalid record from a peer is not rendered.
+    if (!e || e.id !== id) return undefined;
     const edge: FlowEdge = {
       id,
       source: e.source,
@@ -332,9 +354,15 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
       }
     }
     edges.forEach((_e, id) => {
-      const built = buildEdge(id)!;
+      const built = buildEdge(id);
       const prev = edgeCache.get(id);
-      if (!prev || !sameJSON(prev, built)) {
+      if (!built) {
+        if (prev) {
+          edgeCache.delete(id);
+          edgeSel.delete(id);
+          edgesDirty = true;
+        }
+      } else if (!prev || !sameJSON(prev, built)) {
         edgeCache.set(id, built);
         edgesDirty = true;
       }
@@ -375,6 +403,59 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
     refreshNodes([id], false);
   }
 
+  // Not diagram state: a transient write buffer for drag/resize ticks, flushed into the doc within one frame.
+  const pending = new Map<string, NodePositionChange | NodeDimensionChange>();
+  let cancelFrame: (() => void) | null = null;
+
+  function clearPending() {
+    pending.clear();
+    cancelFrame?.();
+    cancelFrame = null;
+  }
+
+  function flushPending() {
+    if (pending.size === 0) return;
+    const list = [...pending.values()];
+    clearPending();
+    applyNodeChanges(list);
+  }
+
+  function applyNodeChanges(changes: NodeChange[]) {
+    batch(() => {
+      for (const c of changes) {
+        switch (c.type) {
+          case "position":
+            if (c.position) moveNode(doc, c.id, c.position);
+            if (c.dragging !== undefined) setEph(c.id, { dragging: c.dragging });
+            break;
+          case "dimensions":
+            if (c.resizing && c.setAttributes && c.dimensions) {
+              setEph(c.id, { resizing: { width: c.dimensions.width, height: c.dimensions.height } });
+            } else if (c.resizing === false && nodeEph.get(c.id)?.resizing) {
+              setEph(c.id, { resizing: undefined });
+            }
+            if (c.dimensions) {
+              const m = nodeEph.get(c.id)?.measured;
+              if (m?.width !== c.dimensions.width || m?.height !== c.dimensions.height) {
+                setEph(c.id, { measured: { width: c.dimensions.width, height: c.dimensions.height } });
+              }
+            }
+            break;
+          case "select":
+            setEph(c.id, { selected: c.selected });
+            break;
+          case "remove":
+            removeNodes(doc, [c.id]);
+            // Drop per-user state now; while detached no observer would.
+            if (!nodes.has(c.id)) nodeEph.delete(c.id);
+            break;
+          default:
+            break; // add/replace come through doc ops
+        }
+      }
+    });
+  }
+
   return {
     subscribe(cb) {
       attach();
@@ -392,41 +473,22 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
       return snapshot;
     },
     onNodesChange(changes) {
-      batch(() => {
-        for (const c of changes) {
-          switch (c.type) {
-            case "position":
-              if (c.position) moveNode(doc, c.id, c.position);
-              if (c.dragging !== undefined) setEph(c.id, { dragging: c.dragging });
-              break;
-            case "dimensions":
-              if (c.resizing && c.setAttributes && c.dimensions) {
-                setEph(c.id, { resizing: { width: c.dimensions.width, height: c.dimensions.height } });
-              } else if (c.resizing === false && nodeEph.get(c.id)?.resizing) {
-                setEph(c.id, { resizing: undefined });
-              }
-              if (c.dimensions) {
-                const m = nodeEph.get(c.id)?.measured;
-                if (m?.width !== c.dimensions.width || m?.height !== c.dimensions.height) {
-                  setEph(c.id, { measured: { width: c.dimensions.width, height: c.dimensions.height } });
-                }
-              }
-              break;
-            case "select":
-              setEph(c.id, { selected: c.selected });
-              break;
-            case "remove":
-              removeNodes(doc, [c.id]);
-              // Drop per-user state now; while detached no observer would.
-              if (!nodes.has(c.id)) nodeEph.delete(c.id);
-              break;
-            default:
-              break; // add/replace come through doc ops
-          }
-        }
-      });
+      if (changes.length > 0 && changes.every(isCoalescible)) {
+        // Latest value per node and change type wins.
+        for (const c of changes) pending.set(c.type + ":" + c.id, c);
+        cancelFrame ??= schedule(() => {
+          cancelFrame = null;
+          flushPending();
+        });
+        return;
+      }
+      // A drag/resize end or any other change: pending writes go first, in the same transaction.
+      const all = [...pending.values(), ...changes];
+      clearPending();
+      applyNodeChanges(all);
     },
     onEdgesChange(changes) {
+      flushPending();
       batch(() => {
         for (const c of changes) {
           if (c.type === "remove") removeEdges(doc, [c.id]);
@@ -439,9 +501,11 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
       });
     },
     onConnect(c) {
+      flushPending();
       if (c.source && c.target) addEdge(doc, { source: c.source, target: c.target });
     },
     setSelection(nodeIds, edgeIds) {
+      flushPending();
       batch(() => {
         const want = new Set(nodeIds);
         const touched = new Set<string>();
@@ -467,8 +531,10 @@ export function createFlowStore(doc: Y.Doc): FlowStore {
         refreshEdges(touchedE);
       });
     },
-    /** Detach from the doc and drop listeners. Idempotent; the store stays readable. */
+    flush: flushPending,
+    /** Flush pending writes, detach from the doc and drop listeners. Idempotent; the store stays readable. */
     destroy() {
+      flushPending();
       listeners.clear();
       detach();
     },

@@ -2,13 +2,24 @@ import { nanoid } from "nanoid";
 import type * as Y from "yjs";
 import { CUSTOM_DELETED_KIND, ComponentDefSchema, customKind, type ComponentDef } from "../domain/componentDefs";
 import { getBoardMaps } from "./board";
+import { validDefs } from "./guards";
 import { LOCAL_ORIGIN } from "./origins";
 
 const MAX_NAME = 60;
 
-/** Snapshot of the board's component definitions. Values are the stored objects: do not mutate. */
+/**
+ * Snapshot of the board's valid component definitions (invalid peer data is
+ * skipped). Values are shared, memoised objects: do not mutate.
+ */
 export function getDefsMap(doc: Y.Doc): ReadonlyMap<string, ComponentDef> {
-  return new Map(getBoardMaps(doc).componentDefs.entries());
+  const map = getBoardMaps(doc).componentDefs as Y.Map<unknown>;
+  const defs = validDefs(map);
+  const out = new Map<string, ComponentDef>();
+  for (const id of map.keys()) {
+    const def = defs.get(id);
+    if (def) out.set(id, def);
+  }
+  return out;
 }
 
 /**
@@ -40,7 +51,7 @@ const COPY_SUFFIX = " copy";
  * within 60 chars. Returns the new id, or null if `id` is unknown.
  */
 export function duplicateComponentDef(doc: Y.Doc, id: string, origin: unknown = LOCAL_ORIGIN): string | null {
-  const def = getBoardMaps(doc).componentDefs.get(id);
+  const def = validDefs(getBoardMaps(doc).componentDefs as Y.Map<unknown>).get(id);
   if (!def) return null;
   const name = `${def.name.slice(0, MAX_NAME - COPY_SUFFIX.length).trimEnd()}${COPY_SUFFIX}`;
   const copy = { ...structuredClone(def), id: undefined, name };

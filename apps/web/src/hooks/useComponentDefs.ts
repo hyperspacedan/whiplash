@@ -1,6 +1,7 @@
 import { useMemo, useSyncExternalStore } from "react";
 import type * as Y from "yjs";
 import { getBoardMaps } from "../doc/board";
+import { getDefsMap } from "../doc/componentDefs";
 import type { ComponentDef } from "../domain/componentDefs";
 
 const EMPTY: ComponentDef[] = [];
@@ -16,7 +17,8 @@ function createDefsStore(doc: Y.Doc): DefsStore {
   const map = getBoardMaps(doc).componentDefs;
   const listeners = new Set<() => void>();
   let snapshot: ComponentDef[] | null = null;
-  const read = () => [...map.values()].sort(byName);
+  // Only valid defs: a peer may have written anything. getDefsMap memoises per stored object.
+  const read = () => [...getDefsMap(doc).values()].sort(byName);
   const onChange = () => {
     snapshot = null;
     listeners.forEach((l) => l());

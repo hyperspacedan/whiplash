@@ -2,6 +2,7 @@ import { nanoid } from "nanoid";
 import type * as Y from "yjs";
 import { isConnectableKind, type EdgeKind } from "../domain/topology";
 import { getBoardMaps } from "./board";
+import { readEdge, readNodeFields } from "./guards";
 import { LOCAL_ORIGIN } from "./origins";
 
 export function addEdge(
@@ -15,9 +16,10 @@ export function addEdge(
   const target = nodes.get(input.target);
   if (!source || !target) return null;
   // Notes and groups annotate the board; they never carry traffic.
-  if (!isConnectableKind(source.get("kind") as string) || !isConnectableKind(target.get("kind") as string)) return null;
-  for (const e of edges.values()) {
-    if (e.source === input.source && e.target === input.target && e.kind === kind) return null;
+  if (!isConnectableKind(readNodeFields(source).kind) || !isConnectableKind(readNodeFields(target).kind)) return null;
+  for (const value of edges.values()) {
+    const e = readEdge(value);
+    if (e && e.source === input.source && e.target === input.target && e.kind === kind) return null;
   }
   const id = nanoid();
   doc.transact(() => edges.set(id, { id, source: input.source, target: input.target, kind }), origin);

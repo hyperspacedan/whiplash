@@ -31,16 +31,25 @@ export type GestureController = {
  * Undo-step boundaries for UI gestures. React Flow emits no changes while the
  * pointer is still, so a drag that pauses longer than the capture timeout
  * would otherwise split into several undo steps.
+ *
+ * `flushWrites` runs before every boundary so writes still buffered for the
+ * next frame (the flow store's coalesced drag/resize ticks) land in the step
+ * they belong to.
  */
-export function createGestureController(undo: Y.UndoManager | null): GestureController {
+export function createGestureController(undo: Y.UndoManager | null, flushWrites: () => void = () => {}): GestureController {
   return {
-    endGesture: () => undo?.stopCapturing(),
+    endGesture() {
+      flushWrites();
+      undo?.stopCapturing();
+    },
     beginContinuousGesture() {
+      flushWrites();
       if (!undo) return;
       undo.stopCapturing();
       undo.captureTimeout = SUSPENDED_CAPTURE_TIMEOUT_MS;
     },
     endContinuousGesture() {
+      flushWrites();
       if (!undo) return;
       undo.captureTimeout = CAPTURE_TIMEOUT_MS;
       undo.stopCapturing();

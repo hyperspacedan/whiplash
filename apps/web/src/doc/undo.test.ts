@@ -158,6 +158,18 @@ describe("gesture controller", () => {
     expect(docToTopology(doc).nodes[0].position).toEqual({ x: 0, y: 0 });
   });
 
+  it("flushes pending writes before every step boundary, even with a null manager", () => {
+    const flush = vi.fn();
+    for (const um of [createBoardUndoManager(new Y.Doc()), null]) {
+      const g = createGestureController(um, flush);
+      g.endGesture();
+      g.beginContinuousGesture();
+      g.endContinuousGesture();
+      um?.destroy();
+    }
+    expect(flush).toHaveBeenCalledTimes(6);
+  });
+
   it("works with a null manager", () => {
     const g = createGestureController(null);
     expect(() => {

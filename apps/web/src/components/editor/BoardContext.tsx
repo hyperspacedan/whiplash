@@ -72,7 +72,7 @@ export function BoardProvider({
 
   const undo = undoState?.doc === doc ? undoState.undo : null;
   const board = useMemo<Board>(
-    () => ({ doc, store, undo, provider, awareness, ...createGestureController(undo) }),
+    () => ({ doc, store, undo, provider, awareness, ...createGestureController(undo, store.flush) }),
     [doc, store, undo, provider, awareness],
   );
   return <BoardContext.Provider value={board}>{children}</BoardContext.Provider>;
