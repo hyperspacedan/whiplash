@@ -66,11 +66,13 @@ export function usePresence(): { self: Peer | null; peers: Peer[]; setName(name:
 
   const setName = useCallback(
     (name: string) => {
-      const next = saveName(sessionStorageOrNull(), { name: self.name, color: identity.color }, name);
+      // Build on the published self (a validated palette colour), not the hook-local identity:
+      // without sessionStorage the two were drawn separately and can differ.
+      const next = saveName(sessionStorageOrNull(), { name: self.name, color: self.color }, name);
       setIdentity(next);
       awareness?.setLocalStateField("user", { name: next.name, color: next.color });
     },
-    [awareness, identity.color, self.name],
+    [awareness, self.color, self.name],
   );
 
   return { self, peers: snap.peers, setName };

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { PresenceColorSchema, PresenceNameSchema } from "./identity";
+import { PresenceColorSchema, PresenceNameSchema, type PresenceColor } from "./identity";
 
 /**
  * The only awareness state shape Whiplash reads. Remote states are untrusted:
@@ -12,7 +12,7 @@ export const AwarenessStateSchema = z.object({
 
 export type AwarenessState = z.infer<typeof AwarenessStateSchema>;
 
-export type Peer = { clientId: number; name: string; color: string; cursor: { x: number; y: number } | null };
+export type Peer = { clientId: number; name: string; color: PresenceColor; cursor: { x: number; y: number } | null };
 
 /** Parses one state into a Peer, or null if it is invalid. */
 export function toPeer(clientId: number, state: unknown): Peer | null {
