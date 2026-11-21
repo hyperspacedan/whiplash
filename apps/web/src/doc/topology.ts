@@ -53,7 +53,7 @@ export function docToTopology(doc: Y.Doc): Topology {
     if (e.label !== undefined) edge.label = e.label;
     outEdges.push(edge);
   });
-  return { version: 1, nodes: outNodes.sort(byId), edges: outEdges.sort(byId) };
+  return { version: 1, nodes: outNodes.sort(byId), edges: outEdges.sort(byId), componentDefs: [] };
 }
 
 /** Replace the whole board with an already-validated topology, in one transaction. */

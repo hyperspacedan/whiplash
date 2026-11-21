@@ -145,7 +145,7 @@ describe("nodes", () => {
     moveNode(doc, id, { x: 1, y: 1 });
     expect(origins).toEqual([LOCAL_ORIGIN, LOCAL_ORIGIN]);
     origins.length = 0;
-    loadTopology(doc, { version: 1, nodes: [], edges: [] });
+    loadTopology(doc, { version: 1, nodes: [], edges: [], componentDefs: [] });
     expect(origins).toEqual([IMPORT_ORIGIN]);
   });
 

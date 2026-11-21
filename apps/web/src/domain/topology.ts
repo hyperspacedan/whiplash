@@ -1,9 +1,10 @@
 import { z } from "zod";
-import { getCatalogEntry } from "./catalog";
+import { ComponentDefSchema, parseCustomKind, type ComponentDef } from "./componentDefs";
+import { ELEMENT_ID, GROUP_KIND, NOTE_KIND } from "./ids";
+import { resolveKind } from "./kinds";
 import { ROLES } from "./roles";
 
-export const NOTE_KIND = "note";
-export const GROUP_KIND = "group";
+export { ELEMENT_ID, GROUP_KIND, NOTE_KIND };
 
 /** Notes and groups are annotations: edges may not attach to them. */
 export function isConnectableKind(kind: string): boolean {
@@ -23,9 +24,6 @@ export const NodeDataSchema = z.object({
 });
 export type NodeData = z.infer<typeof NodeDataSchema>;
 export type NodeDataField = keyof NodeData;
-
-/** Board element ids: nanoid-compatible, bounded. */
-export const ELEMENT_ID = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, "id must be 1-64 characters of A-Z, a-z, 0-9, _ or -");
 
 export const TopologyNodeSchema = NodeDataSchema.extend({
   id: ELEMENT_ID,
@@ -51,8 +49,16 @@ export const TopologySchema = z
     version: z.literal(1),
     nodes: z.array(TopologyNodeSchema),
     edges: z.array(TopologyEdgeSchema),
+    componentDefs: z.array(ComponentDefSchema).default([]),
   })
   .superRefine((t, ctx) => {
+    const defsById = new Map<string, ComponentDef>();
+    t.componentDefs.forEach((d, i) => {
+      if (defsById.has(d.id)) {
+        ctx.addIssue({ code: "custom", path: ["componentDefs", i, "id"], message: `duplicate component definition id '${d.id}'` });
+      }
+      defsById.set(d.id, d);
+    });
     const ids = new Set<string>();
     t.nodes.forEach((n, i) => {
       if (ids.has(n.id)) {
@@ -62,20 +68,23 @@ export const TopologySchema = z
       if (n.text !== undefined && n.kind !== NOTE_KIND) {
         ctx.addIssue({ code: "custom", path: ["nodes", i, "text"], message: "text is only valid on notes" });
       }
-      if (n.kind === NOTE_KIND || n.kind === GROUP_KIND) {
+      const resolved = resolveKind(n.kind, defsById);
+      if (!resolved) {
+        const defId = parseCustomKind(n.kind);
+        ctx.addIssue({
+          code: "custom",
+          path: ["nodes", i, "kind"],
+          message: defId !== null ? `references missing component definition '${defId}'` : `unknown kind '${n.kind}'`,
+        });
+      } else if (resolved.role === null) {
         if (n.role !== null) {
           ctx.addIssue({ code: "custom", path: ["nodes", i, "role"], message: `role must be null for kind '${n.kind}'` });
         }
-        return;
-      }
-      const entry = getCatalogEntry(n.kind);
-      if (!entry) {
-        ctx.addIssue({ code: "custom", path: ["nodes", i, "kind"], message: `unknown kind '${n.kind}'` });
-      } else if (n.role !== entry.role) {
+      } else if (n.role !== resolved.role) {
         ctx.addIssue({
           code: "custom",
           path: ["nodes", i, "role"],
-          message: `role '${n.role}' does not match catalog role '${entry.role}' for kind '${n.kind}'`,
+          message: `role '${n.role}' does not match role '${resolved.role}' for kind '${n.kind}'`,
         });
       }
     });

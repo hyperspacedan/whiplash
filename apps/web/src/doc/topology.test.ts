@@ -32,7 +32,7 @@ describe("topology round-trip", () => {
   it("loadTopology replaces existing content", () => {
     const doc = new Y.Doc();
     addNode(doc, { kind: "redis", position: { x: 0, y: 0 } });
-    loadTopology(doc, { version: 1, nodes: [], edges: [] });
+    loadTopology(doc, { version: 1, nodes: [], edges: [], componentDefs: [] });
     expect(docToTopology(doc).nodes).toEqual([]);
   });
 });
