@@ -1,7 +1,8 @@
+import { parsePort } from "./port.js";
 import { createWsServer } from "./server.js";
 
-const port = Number(process.env.WS_PORT ?? 1234);
-if (!Number.isInteger(port) || port < 0 || port > 65535) {
+const port = parsePort(process.env.WS_PORT);
+if (port === null) {
   console.error(`Invalid WS_PORT: ${process.env.WS_PORT}`);
   process.exit(1);
 }
