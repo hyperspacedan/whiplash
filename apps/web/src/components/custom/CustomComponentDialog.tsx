@@ -2,7 +2,17 @@
 
 import { X } from "lucide-react";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
-import { useEffect, useId, useReducer, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useReducer,
+  useRef,
+  useState,
+  type FocusEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 import { getDefsMap, saveComponentDef } from "@/doc/componentDefs";
 import { ROLE_LABELS, ROLES, type Role } from "@/domain/roles";
 import { MAX_DRAWING_BYTES, MAX_SHAPES } from "@/domain/shapes";
@@ -35,6 +45,8 @@ export function friendlySaveError(error: string, input: { name: string; shapeCou
   return "Couldn't save this component";
 }
 
+const focusables = (root: HTMLElement | null) => Array.from(root?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []);
+
 type Props = { open: boolean; defId?: string | null; onClose: () => void };
 
 /**
@@ -62,6 +74,16 @@ function DialogBody({ defId, onClose }: { defId: string | null; onClose: () => v
   const [pad, dispatch] = useReducer(padReducer, existing?.drawing ?? [], initialPadState);
   const [error, setError] = useState<string | null>(null);
   const editing = existing !== undefined;
+  // A changed drawing invalidates the last save error (adjusting state during render, not in an effect).
+  const [errorShapes, setErrorShapes] = useState(pad.shapes);
+  if (errorShapes !== pad.shapes) {
+    setErrorShapes(pad.shapes);
+    setError(null);
+  }
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
 
   // Initial focus on the name field; on unmount (after the exit animation) focus returns to the opener.
   useEffect(() => {
@@ -90,13 +112,15 @@ function DialogBody({ defId, onClose }: { defId: string | null; onClose: () => v
     onClose();
   };
 
+  // Keys whose target is inside the panel: React handlers inside run first (the inline text
+  // input's Escape cancels only the text), then this isolates the key from the canvas.
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     isolateKey(e);
     if (e.key === "Escape") {
       e.preventDefault();
       onClose();
     } else if (e.key === "Tab") {
-      const items = Array.from(panelRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []);
+      const items = focusables(panelRef.current);
       if (items.length === 0) return;
       const first = items[0];
       const last = items[items.length - 1];
@@ -110,6 +134,56 @@ function DialogBody({ defId, onClose }: { defId: string | null; onClose: () => v
     }
   };
 
+  // Safety net for keys whose target is outside the panel (focus fell to <body>): a window
+  // capture listener runs before every other listener, so it swallows the key whatever the
+  // target and still honours Escape and Tab.
+  useEffect(() => {
+    if (!isPresent) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      const panel = panelRef.current;
+      if (!panel || (e.target instanceof Node && panel.contains(e.target))) return;
+      e.stopImmediatePropagation();
+      if (e.type !== "keydown") return;
+      e.preventDefault();
+      if (e.key === "Escape") onCloseRef.current();
+      else if (e.key === "Tab") {
+        const items = focusables(panel);
+        (e.shiftKey ? items[items.length - 1] : items[0])?.focus();
+      } else panel.focus({ preventScroll: true });
+    };
+    // Focus moved outside the panel some other way: bring it back.
+    const onFocusIn = (e: globalThis.FocusEvent) => {
+      const panel = panelRef.current;
+      if (panel && e.target instanceof Node && !panel.contains(e.target)) panel.focus({ preventScroll: true });
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", onKey, true);
+    document.addEventListener("focusin", onFocusIn);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("keyup", onKey, true);
+      document.removeEventListener("focusin", onFocusIn);
+    };
+  }, [isPresent]);
+
+  // Clicking a non-focusable part of the dialog (backdrop, heading, preview) keeps focus in the panel.
+  const onMouseDown = (e: MouseEvent<HTMLDivElement>) => {
+    if (e.target instanceof Element && !e.target.closest(`${FOCUSABLE}, label`)) {
+      e.preventDefault();
+      panelRef.current?.focus({ preventScroll: true });
+    }
+  };
+  // Focus dropped to <body> (e.g. the focused button disabled itself): park it on the panel.
+  const onBlurCapture = (e: FocusEvent<HTMLDivElement>) => {
+    if (e.relatedTarget !== null) return;
+    queueMicrotask(() => {
+      const panel = panelRef.current;
+      if (panel?.isConnected && (document.activeElement === document.body || document.activeElement === null)) {
+        panel.focus({ preventScroll: true });
+      }
+    });
+  };
+
   const rise = reduce ? 0 : 4;
   return (
     <motion.div
@@ -121,6 +195,8 @@ function DialogBody({ defId, onClose }: { defId: string | null; onClose: () => v
       inert={!isPresent}
       onKeyDown={onKeyDown}
       onKeyUp={isolateKey}
+      onMouseDown={onMouseDown}
+      onBlurCapture={onBlurCapture}
     >
       <div className="flex min-h-full items-center justify-center p-4">
         <motion.div
@@ -129,7 +205,8 @@ function DialogBody({ defId, onClose }: { defId: string | null; onClose: () => v
           role="dialog"
           aria-modal="true"
           aria-labelledby={headingId}
-          className="w-full max-w-[640px] rounded-xl border border-border bg-surface text-foreground shadow-[var(--shadow-md)]"
+          tabIndex={-1}
+          className="outline-none w-full max-w-[640px] rounded-xl border border-border bg-surface text-foreground shadow-[var(--shadow-md)]"
           initial={{ opacity: 0, y: rise }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: rise }}

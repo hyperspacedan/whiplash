@@ -53,6 +53,11 @@ test("create: draws an icon and adds the component to the palette's This board s
   await expect(page.getByTestId("custom-dialog")).toHaveCount(0);
   await expect(page.getByTestId("topbar-custom")).toBeFocused();
 
+  // The save is one undo step: a single Ctrl+Z removes the definition again.
+  await page.keyboard.press("Control+z");
+  await expect(customItems(page)).toHaveCount(0);
+  await page.keyboard.press("Control+Shift+z");
+
   const section = page.getByTestId("palette-custom-section");
   await expect(section).toBeVisible();
   await expect(section).toContainText("This board");
@@ -81,6 +86,7 @@ test("cancel writes nothing: Escape and the Cancel button", async ({ page }) => 
     await expect(page.getByTestId("custom-dialog")).toHaveCount(0);
     await expect(page.getByTestId("palette-custom-section")).toHaveCount(0);
     await expect(customItems(page)).toHaveCount(0);
+    await expect(page.getByTestId("topbar-undo")).toBeDisabled();
   }
   // Reopening starts from a blank form.
   await openDialog(page);
@@ -105,12 +111,49 @@ test("keys inside the dialog never reach the canvas", async ({ page }) => {
   await expect(page.locator(".react-flow__node.selected")).toHaveCount(1);
 });
 
+for (const where of ["backdrop", "heading", "preview", "disabled-button"] as const) {
+  test(`keys stay in the dialog after clicking the ${where}`, async ({ page }) => {
+    await dragToCanvas(page, "microservice", await centre(page.locator(".react-flow")));
+    const node = page.locator("[data-testid=node][data-kind=microservice]");
+    await expect(node).toHaveCount(1);
+
+    await openDialog(page);
+    if (where === "backdrop") await page.mouse.click(5, 300);
+    else if (where === "heading") await page.getByRole("heading", { name: "New custom component" }).click();
+    else if (where === "preview") await page.getByTestId("custom-preview").click();
+    else {
+      // pad-clear disables itself once the pad is empty, dropping the focus it just took.
+      await page.getByTestId("pad-tool-rect").click();
+      await drawOnPad(page, [0.2, 0.2], [0.6, 0.6]);
+      await page.getByTestId("pad-clear").click();
+      await expect(page.getByTestId("pad-clear")).toBeDisabled();
+    }
+    await expect(page.getByTestId("custom-dialog")).toBeVisible();
+    expect(await page.evaluate(() => !!document.activeElement?.closest("[data-testid=custom-dialog]"))).toBe(true);
+
+    await page.keyboard.press("Delete");
+    await page.keyboard.press("Control+z");
+    await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => !!document.activeElement?.closest("[data-testid=custom-dialog]"))).toBe(true);
+    await expect(node).toHaveCount(1);
+    await expect(page.getByTestId("topbar-undo")).toBeEnabled(); // the drop is still undoable, so nothing was undone
+
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("custom-dialog")).toHaveCount(0);
+    await expect(node).toHaveCount(1);
+  });
+}
+
 test("validation: an empty name shows a friendly error", async ({ page }) => {
   await openDialog(page);
   await page.getByTestId("custom-save").click();
   await expect(page.getByTestId("custom-error")).toHaveText("Name is required");
   await expect(page.getByTestId("custom-dialog")).toBeVisible();
   await expect(customItems(page)).toHaveCount(0);
+  // Changing the drawing clears the stale error.
+  await page.getByTestId("pad-tool-rect").click();
+  await drawOnPad(page, [0.2, 0.2], [0.6, 0.6]);
+  await expect(page.getByTestId("custom-error")).toHaveText("");
 });
 
 test("text shapes render literally; Escape in the text input cancels only the input", async ({ page }) => {

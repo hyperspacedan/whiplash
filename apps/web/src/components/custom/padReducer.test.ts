@@ -149,6 +149,22 @@ describe("padReducer", () => {
     expect(rect(s).stroke).toBe("red");
   });
 
+  it("setStyle commits no undo step when the selected shape does not change", () => {
+    let s = drawRect(initialPadState(), [10, 10], [40, 30]);
+    s = padReducer(s, { type: "select", id: s.shapes[0].id });
+    const past = s.past.length;
+    s = padReducer(s, { type: "setStyle", stroke: rect(s).stroke });
+    s = padReducer(s, { type: "setStyle", width: rect(s).width, fill: rect(s).fill });
+    expect(s.past).toHaveLength(past);
+    // Fill on a line is not applicable, so it is not a change either.
+    s = run(s, { type: "setTool", tool: "line" }, { type: "begin", point: { x: 50, y: 50 } }, { type: "drag", point: { x: 90, y: 90 } }, { type: "end" });
+    s = run(s, { type: "setTool", tool: "select" }, { type: "select", id: s.shapes[1].id });
+    const pastLine = s.past.length;
+    s = padReducer(s, { type: "setStyle", fill: !s.fill });
+    expect(s.past).toHaveLength(pastLine);
+    expect(s.fill).toBe(true); // the tool default still changes
+  });
+
   it("initialPadState can start from existing shapes", () => {
     const s0 = drawRect(initialPadState(), [10, 10], [40, 30]);
     const s = initialPadState(s0.shapes);

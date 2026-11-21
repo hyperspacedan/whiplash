@@ -276,6 +276,9 @@ function restyle(s: Shape, a: Extract<PadAction, { type: "setStyle" }>): Shape {
   return next;
 }
 
+const sameStyle = (a: Shape, b: Shape) =>
+  a.stroke === b.stroke && a.width === b.width && ("fill" in a ? a.fill : null) === ("fill" in b ? b.fill : null);
+
 export function padReducer(state: PadState, action: PadAction): PadState {
   switch (action.type) {
     case "setTool":
@@ -297,6 +300,7 @@ export function padReducer(state: PadState, action: PadAction): PadState {
       const sel = state.shapes.find((s) => s.id === state.selectedId);
       if (!sel) return next;
       const restyled = restyle(sel, action);
+      if (sameStyle(sel, restyled)) return next;
       return commit(next, state.shapes.map((s) => (s.id === sel.id ? restyled : s)));
     }
 
