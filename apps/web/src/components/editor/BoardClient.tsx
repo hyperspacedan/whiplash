@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { isValidRoomId, newRoomId } from "../../sync/room";
 import { ConnectionStatusContext, useBoardDoc } from "../../sync/useBoardDoc";
 import { BoardProvider } from "./BoardContext";
@@ -25,9 +25,17 @@ export function BoardClient({ wsUrl }: { wsUrl: string }) {
   const router = useRouter();
   const room = useSearchParams().get("room");
   const valid = room !== null && isValidRoomId(room);
+  // Single-shot per invalid URL: StrictMode re-runs effects, which would replace with two different rooms.
+  const redirecting = useRef(false);
 
   useEffect(() => {
-    if (!valid) router.replace(`/?room=${newRoomId()}`);
+    if (valid) {
+      redirecting.current = false;
+      return;
+    }
+    if (redirecting.current) return;
+    redirecting.current = true;
+    router.replace(`/?room=${newRoomId()}`);
   }, [valid, router]);
 
   if (!valid) return <EditorSkeleton />;

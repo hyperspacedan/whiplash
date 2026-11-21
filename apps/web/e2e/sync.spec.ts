@@ -87,6 +87,42 @@ test("two clients in one room see each other's edits", async ({ browser }) => {
   }
 });
 
+test("an unreachable server on first load shows Offline, and the board still edits", async ({ page }) => {
+  // Point every socket at a closed port: the connection is refused and never opens.
+  await page.addInitScript(() => {
+    const Native = window.WebSocket;
+    window.WebSocket = class extends Native {
+      constructor(_url: string | URL, protocols?: string | string[]) {
+        super("ws://127.0.0.1:1/unreachable", protocols);
+      }
+    };
+  });
+  await page.goto("/");
+  await expect(page.locator(".react-flow")).toBeVisible();
+  await expect(page.getByTestId("topbar-connection")).toHaveAttribute("data-status", "offline");
+  await expect(page.getByTestId("topbar-connection")).toHaveText("Offline");
+  await dragToCanvas(page, "apiGateway", await centre(page.locator(".react-flow")));
+  await expect(nodesOf(page, "apiGateway")).toHaveCount(1);
+});
+
+test("a WebSocket that throws on construction leaves a working local board", async ({ page }) => {
+  const pageErrors: Error[] = [];
+  page.on("pageerror", (e) => pageErrors.push(e));
+  await page.addInitScript(() => {
+    window.WebSocket = class {
+      constructor() {
+        throw new SyntaxError("bad url");
+      }
+    } as unknown as typeof WebSocket;
+  });
+  await page.goto("/");
+  await expect(page.locator(".react-flow")).toBeVisible();
+  await expect(page.getByTestId("topbar-connection")).toHaveAttribute("data-status", "offline");
+  await dragToCanvas(page, "apiGateway", await centre(page.locator(".react-flow")));
+  await expect(nodesOf(page, "apiGateway")).toHaveCount(1);
+  expect(pageErrors).toEqual([]);
+});
+
 test("share copies the room link and confirms with a toast", async ({ browser }) => {
   const context = await browser.newContext({ permissions: ["clipboard-read", "clipboard-write"] });
   const page = await context.newPage();

@@ -12,10 +12,10 @@ type StatusStore = {
 };
 
 /**
- * Folds the provider's `status`/`closed` events into a ConnectionStatus.
- * Created right after the provider: its constructor's synchronous
- * `connecting` is the initial value, and the socket opens asynchronously,
- * so no event is missed.
+ * Folds the provider's status and socket events into a ConnectionStatus.
+ * Created right after `connect()`: its synchronous `connecting` is the
+ * initial value, and the socket opens (or fails) asynchronously, so no
+ * later event is missed.
  */
 function createStatusStore(provider: WebsocketProvider): StatusStore {
   let status: ConnectionStatus = provider.wsconnected ? "connected" : "connecting";
@@ -28,8 +28,12 @@ function createStatusStore(provider: WebsocketProvider): StatusStore {
   };
   const onStatus = ({ status: s }: { status: "connected" | "connecting" | "disconnected" }) => apply(s);
   const onClosed = () => apply("closed");
+  const onSocketError = () => apply("connection-error");
+  const onSocketClose = () => apply("connection-close");
   provider.on("status", onStatus);
   provider.on("closed", onClosed);
+  provider.on("connection-error", onSocketError);
+  provider.on("connection-close", onSocketClose);
   return {
     get: () => status,
     subscribe: (onChange) => {
@@ -39,12 +43,21 @@ function createStatusStore(provider: WebsocketProvider): StatusStore {
     destroy: () => {
       provider.off("status", onStatus);
       provider.off("closed", onClosed);
+      provider.off("connection-error", onSocketError);
+      provider.off("connection-close", onSocketClose);
       listeners.clear();
     },
   };
 }
 
-type Session = { key: string; doc: Y.Doc; provider: WebsocketProvider; status: StatusStore };
+/** For a doc whose provider couldn't be created: permanently offline. */
+const OFFLINE_STORE: StatusStore = {
+  get: () => "offline",
+  subscribe: () => () => {},
+  destroy: () => {},
+};
+
+type Session = { key: string; doc: Y.Doc; provider: WebsocketProvider | null; status: StatusStore };
 
 const noSubscribe = () => () => {};
 const connecting = (): ConnectionStatus => "connecting";
@@ -64,13 +77,24 @@ export function useBoardDoc(
 
   useEffect(() => {
     const doc = new Y.Doc();
-    const provider = new WebsocketProvider(wsUrl, roomId, doc);
-    const status = createStatusStore(provider);
+    // Constructed unconnected so a failing connect() can be cleaned up: the
+    // constructor already registers doc/awareness listeners and intervals.
+    let provider: WebsocketProvider | null = new WebsocketProvider(wsUrl, roomId, doc, { connect: false });
+    let status = OFFLINE_STORE;
+    try {
+      // Throws synchronously (via `new WebSocket`) for a malformed URL; the board still works locally.
+      provider.connect();
+      status = createStatusStore(provider);
+    } catch (err) {
+      console.error(`Whiplash: could not connect to ${wsUrl}; editing locally only.`, err);
+      provider.destroy();
+      provider = null;
+    }
     // eslint-disable-next-line react-hooks/set-state-in-effect -- publishing an effect-owned external resource
     setSession({ key, doc, provider, status });
     return () => {
       status.destroy();
-      provider.destroy();
+      provider?.destroy();
       doc.destroy();
     };
   }, [key, roomId, wsUrl]);
