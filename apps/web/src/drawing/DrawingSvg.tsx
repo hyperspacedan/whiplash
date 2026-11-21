@@ -4,8 +4,24 @@ import { renderShapes } from "./render";
 
 const PALETTE = Object.fromEntries(STROKE_COLORS.map((c) => [c, `var(--draw-${c})`])) as Record<StrokeColor, string>;
 
-export function DrawingSvg({ shapes, size, title }: { shapes: Shape[]; size: number; title?: string }) {
+/** The rendered shapes as SVG children (no wrapper), for any 0-100 viewBox. Text is rendered as text nodes, never markup. */
+export function ShapeLayer({ shapes }: { shapes: Shape[] }) {
   const { paths, texts } = useMemo(() => renderShapes(shapes, PALETTE), [shapes]);
+  return (
+    <>
+      {paths.map((p, i) => (
+        <path key={i} d={p.d} fill={p.fill ?? "none"} stroke={p.stroke ?? "none"} strokeWidth={p.strokeWidth} />
+      ))}
+      {texts.map((t, i) => (
+        <text key={i} x={t.x} y={t.y} fontSize={t.size} fill={t.fill} fontFamily="var(--font-sans)">
+          {t.text}
+        </text>
+      ))}
+    </>
+  );
+}
+
+export function DrawingSvg({ shapes, size, title }: { shapes: Shape[]; size: number; title?: string }) {
   const glyph = (title?.trim()[0] ?? "?").toUpperCase();
 
   return (
@@ -36,22 +52,7 @@ export function DrawingSvg({ shapes, size, title }: { shapes: Shape[]; size: num
           </text>
         </>
       ) : (
-        <>
-          {paths.map((p, i) => (
-            <path
-              key={i}
-              d={p.d}
-              fill={p.fill ?? "none"}
-              stroke={p.stroke ?? "none"}
-              strokeWidth={p.strokeWidth}
-            />
-          ))}
-          {texts.map((t, i) => (
-            <text key={i} x={t.x} y={t.y} fontSize={t.size} fill={t.fill} fontFamily="var(--font-sans)">
-              {t.text}
-            </text>
-          ))}
-        </>
+        <ShapeLayer shapes={shapes} />
       )}
     </svg>
   );
