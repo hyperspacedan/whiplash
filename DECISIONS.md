@@ -134,3 +134,45 @@ A log of non-obvious technical decisions: what the situation was, what was caugh
 **Caught:** On a fresh clone `npm run typecheck` failed (`Cannot find name 'LayoutProps'`) because those types only existed after `next build`; the worktree had passed only because it had already been built.
 **Fix:** The typecheck script runs `next typegen && tsc --noEmit`, generating route/layout types without a full build.
 **Why:** Contributors and CI run typecheck first; it has to work on a clean checkout.
+
+## 2026-11-21 — Custom kinds resolve through one function (`resolveKind`)
+
+**Context:** A node's `kind` can be a built-in, `custom:<id>`, or the fallback `customDeleted`; role, label and icon all depend on which.
+**Caught:** Resolving in several places (import validation, flow store, inspector) would let them disagree about what a kind means, and a stale snapshot of the defs would show an old name after an edit.
+**Fix:** `resolveKind` is the single path. It accepts any map-like `get`, so the flow store resolves against the live `Y.Map` of defs (no stale snapshot) and `parseTopology` resolves against a plain `Map`.
+**Why:** One definition of "what is this node" for import, render and inspector, always reading current data.
+
+## 2026-11-21 — Deleting a definition converts instances to `customDeleted` instead of blocking
+
+**Context:** A def can be deleted while nodes on the board still use it.
+**Caught:** Blocking deletion forces users to hunt down every instance first; dropping the instances silently destroys work; leaving dangling `custom:<id>` kinds breaks render and export.
+**Fix:** After a confirm that states the instance count, the def is removed and its instances become `customDeleted` (keeping label, role and position, shown with a "Custom (deleted)" chip), all in one undo step.
+**Why:** Nothing is lost, the board stays valid, and undo restores the def and its instances together.
+
+## 2026-11-21 — Drawings are vector JSON rendered with seeded roughjs, not raster
+
+**Context:** Custom component icons are hand-drawn by the user and must sync, export and re-render identically everywhere.
+**Caught:** Raster images bloat the Y.Doc and export, don't scale across node sizes, and can't be validated; unseeded roughjs would wiggle differently on every render and on every peer.
+**Fix:** A drawing is an array of typed shapes (coordinates 0-100, a per-shape `seed`), validated by zod (max 200 shapes, max 20 KB), and rendered with roughjs using the stored seed.
+**Why:** Small, diffable, validated data that looks the same on every client and every render.
+
+## 2026-11-21 — The drawing pad keeps its draft in local state
+
+**Context:** CLAUDE.md forbids keeping diagram nodes/edges in React `useState`; the pad edits a drawing before it is saved.
+**Caught:** Writing each stroke to the Y.Doc would put half-finished drawings in undo history and in peers' palettes.
+**Fix:** The pad's in-progress shapes live in local component state, and Save writes the whole def in one transaction (one undo step). Cancel discards it.
+**Why:** The rule protects shared diagram state; an unsaved draft is private, ephemeral UI state, not part of the diagram.
+
+## 2026-11-21 — roughjs seed 0 fell back to `Math.random`
+
+**Context:** Drawings store a per-shape integer seed so rendering is deterministic.
+**Caught:** roughjs treats a falsy seed as "unset" and picks a random one, so a shape with seed 0 wobbled differently on every render.
+**Fix:** The renderer passes `seed + 1` to roughjs, so no stored seed (including 0) is ever falsy.
+**Why:** Determinism must hold for every valid seed, not just non-zero ones.
+
+## 2026-11-21 — Dialog keys leaked to the canvas past React's `stopPropagation`
+
+**Context:** Typing in the custom component dialog (and the delete confirm) must never trigger canvas shortcuts such as Delete or Ctrl+Z.
+**Caught:** React's `stopPropagation` was not enough because React Flow listens on `document`, and keys also leaked when focus dropped to `<body>` after a click on a non-focusable area.
+**Fix:** Handlers call `nativeEvent.stopImmediatePropagation`, a window capture-phase listener intercepts keys while the modal is open, and focus is contained inside the modal. This is shared by the dialog and the delete confirm in `useModalContainment`.
+**Why:** Modal keyboard input stays in the modal however focus moves.
