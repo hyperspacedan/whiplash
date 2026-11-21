@@ -167,3 +167,27 @@ test("delete unused: no confirm, the item disappears at once", async ({ page }) 
   await expect(customItems(page)).toHaveCount(0);
   await expect(page.getByTestId("palette-custom-section")).toBeVisible();
 });
+
+test("def removed mid-drag: the drop is skipped with a toast and the drag ends cleanly", async ({ page }) => {
+  const id = await createDef(page, "Short-lived");
+  const from = await centre(page.getByTestId(`palette-item-custom:${id}`));
+  const c = await centre(page.locator(".react-flow"));
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 20, from.y + 5, { steps: 4 });
+  await expect(page.getByTestId("palette-ghost")).toBeVisible();
+  // Undo the def's creation while the drag is in flight.
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(customItems(page)).toHaveCount(0);
+  await page.mouse.move(c.x, c.y, { steps: 12 });
+  await page.mouse.up();
+
+  await expect(page.getByTestId("palette-ghost")).toHaveCount(0);
+  await expect(page.getByTestId("toast")).toHaveText("That component was deleted");
+  await expect(page.locator("[data-testid=node]")).toHaveCount(0);
+
+  // The drag's listeners are gone and the next drag drops normally.
+  await dragToCanvas(page, "apiGateway", c);
+  await expect(nodesOf(page, "apiGateway")).toHaveCount(1);
+  await expect(page.getByTestId("palette-ghost")).toHaveCount(0);
+});

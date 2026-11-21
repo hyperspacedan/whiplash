@@ -11,6 +11,7 @@ import { useBoard } from "../editor/BoardContext";
 import { ROLE_LABELS, ROLES } from "../../domain/roles";
 import { GROUP_KIND, NOTE_KIND } from "../../domain/topology";
 import { accentStyle, getKindVisual } from "../canvas/visuals";
+import { Toast } from "../ui/Toast";
 import { CustomSection, ITEM_CLASS, type ItemHandlers } from "./CustomSection";
 import { useDnD, type DragGhost } from "./useDnD";
 
@@ -68,6 +69,7 @@ function Ghost({ ghost, defs }: { ghost: DragGhost; defs: ComponentDef[] }) {
     return createPortal(
       <div
         aria-hidden
+        data-testid="palette-ghost"
         className="pointer-events-none fixed top-0 left-0 z-50 flex items-center gap-2 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-[13px] font-medium shadow-lg"
         style={{ transform: `translate(${ghost.x + 12}px, ${ghost.y + 12}px)` }}
       >
@@ -82,6 +84,7 @@ function Ghost({ ghost, defs }: { ghost: DragGhost; defs: ComponentDef[] }) {
   return createPortal(
     <div
       aria-hidden
+      data-testid="palette-ghost"
       className="accent-scope pointer-events-none fixed top-0 left-0 z-50 flex items-center gap-2 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-[13px] font-medium shadow-lg"
       style={{ ...accentStyle(v.accent), transform: `translate(${ghost.x + 12}px, ${ghost.y + 12}px)` }}
     >
@@ -100,7 +103,7 @@ type PaletteProps = { onNewCustom: () => void; onEditDef: (defId: string) => voi
 export function Palette({ onNewCustom, onEditDef }: PaletteProps) {
   const [query, setQuery] = useState("");
   const deferred = useDeferredValue(query);
-  const { ghost, onPointerDown, addAtViewportCentre } = useDnD();
+  const { ghost, onPointerDown, addAtViewportCentre, toast, dismissToast } = useDnD();
   const { doc } = useBoard();
   const defs = useComponentDefs(doc);
 
@@ -181,6 +184,7 @@ export function Palette({ onNewCustom, onEditDef }: PaletteProps) {
         Drag onto the canvas, or press Enter
       </p>
       {ghost ? <Ghost ghost={ghost} defs={defs} /> : null}
+      <Toast toast={toast} onDismiss={dismissToast} />
     </aside>
   );
 }
