@@ -16,8 +16,10 @@
     "lucide-react": "^1.77.0",
     "nanoid": "^6.0.2",
     "next": "16.4.6",
+    "perfect-freehand": "^1.2.3",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "roughjs": "^4.6.6",
     "yjs": "^13.6.33",
     "zod": "^4.6.7"
   },
