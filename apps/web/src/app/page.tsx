@@ -2,7 +2,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { BoardClient } from "../components/editor/BoardClient";
 import { EditorSkeleton } from "../components/editor/Editor";
-import { getServerDefault } from "../critic/resolveProvider.server";
+import { getServerDefault } from "../critic/serverDefault.server";
 import { DEFAULT_WS_URL, resolveWsUrl } from "../sync/wsUrl";
 
 // Warn once per server process, not on every request.

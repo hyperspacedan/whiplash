@@ -10,7 +10,9 @@ import type { CriticClient, CriticInput } from "./types";
  * never logged or put in an error. SDK errors map through their typed classes, never messages.
  */
 
-export const DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5";
+import { DEFAULT_ANTHROPIC_MODEL } from "./serverDefault.server";
+
+export { DEFAULT_ANTHROPIC_MODEL };
 
 /** Models that accept the server-side refusal fallback (`fallbacks: 'default'`). */
 export const FALLBACK_MODELS: ReadonlySet<string> = new Set([

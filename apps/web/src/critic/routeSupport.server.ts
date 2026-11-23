@@ -1,5 +1,5 @@
 import "server-only";
-import { CRITIC_ERROR_MESSAGES, CriticError, type CriticErrorCode } from "./errors";
+import { CRITIC_ERROR_MESSAGES, CriticError, toCriticError, type CriticErrorCode } from "./errors";
 import { createRateLimiter } from "./rateLimit.server";
 
 /*
@@ -24,11 +24,16 @@ const STATUS: Record<CriticErrorCode, number> = {
   cors_or_unreachable: 502,
 };
 
-/** Any thrown value → a fixed-copy CriticError. Unknown errors are `network`; messages are never read. */
-export function toCriticError(e: unknown): CriticError {
-  if (e instanceof CriticError) return e;
-  const name = typeof e === "object" && e !== null && "name" in e ? (e as { name: unknown }).name : "";
-  return new CriticError(name === "TimeoutError" || name === "AbortError" ? "timed_out" : "network");
+/**
+ * The routes' catch mapping. A client disconnect aborts the request signal, which the upstream
+ * call sees as an abort; report that as `network`, so `timed_out` in the logs always means the
+ * 90 s upstream timeout.
+ */
+export function routeError(e: unknown, req: Request): CriticError {
+  const err = toCriticError(e);
+  // The pipeline and the clients already map an abort to `timed_out`, so check the mapped code.
+  if (err.code === "timed_out" && req.signal.aborted) return new CriticError("network");
+  return err;
 }
 
 const NO_STORE = { "cache-control": "no-store" };

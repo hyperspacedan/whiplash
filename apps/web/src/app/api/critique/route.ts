@@ -8,7 +8,7 @@ import {
   logRequest,
   readUserKey,
   takeServerKeyToken,
-  toCriticError,
+  routeError,
   UPSTREAM_TIMEOUT_MS,
   type LogCode,
 } from "../../../critic/routeSupport.server";
@@ -45,7 +45,7 @@ export async function POST(req: Request): Promise<Response> {
     done("ok");
     return jsonResponse(result);
   } catch (e) {
-    const err = toCriticError(e);
+    const err = routeError(e, req);
     done(err.code);
     return errorResponse(err);
   }

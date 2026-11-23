@@ -291,6 +291,51 @@ describe("POST /api/critique", () => {
     });
   });
 
+  it("a client disconnect is reported as network, not an upstream timeout", async () => {
+    anthropic.complete = () =>
+      new Promise((_resolve, reject) => {
+        ac.abort();
+        reject(new DOMException("aborted", "AbortError"));
+      });
+    const ac = new AbortController();
+    const r = new Request("http://x/api/critique", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-critic-key": LEAK },
+      body: JSON.stringify({ topology, settings: { provider: "anthropic" } }),
+      signal: ac.signal,
+    });
+    const res = await POST(r);
+    expect(res.status).toBe(502);
+    expect((await res.json()).error.code).toBe("network");
+    expect(consoleText()).toMatch(/^critique provider=anthropic model=claude-opus-5-5 ms=\d+ code=network$/);
+  });
+
+  it("an upstream timeout with the client still connected stays timed_out", async () => {
+    anthropic.complete = async () => {
+      throw new DOMException("timed out", "TimeoutError");
+    };
+    const res = await POST(req({ topology, settings: { provider: "anthropic" } }, { key: "k" }));
+    expect(res.status).toBe(504);
+    expect((await res.json()).error.code).toBe("timed_out");
+  });
+
+  it("the test route also reports a client disconnect as network", async () => {
+    const ac = new AbortController();
+    anthropic.ping = async () => {
+      ac.abort();
+      throw new DOMException("aborted", "AbortError");
+    };
+    const r = new Request("http://x/api/critique/test", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-critic-key": "k" },
+      body: JSON.stringify({ settings: { provider: "anthropic" } }),
+      signal: ac.signal,
+    });
+    const res = await testRoute.POST(r);
+    expect(res.status).toBe(502);
+    expect((await res.json()).error.code).toBe("network");
+  });
+
   it("logs exactly one line per request", async () => {
     await POST(req({ topology, settings: { provider: "server" } }));
     await POST(req(null, { raw: "{" }));

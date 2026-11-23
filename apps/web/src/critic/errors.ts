@@ -44,3 +44,14 @@ export class CriticError extends Error {
 export function isCriticError(e: unknown): e is CriticError {
   return e instanceof CriticError;
 }
+
+/**
+ * Any thrown value → a fixed-copy CriticError, shared by the pipeline and the routes. Only the
+ * error's `name` is inspected, never its message, so nothing upstream (or a key) can leak.
+ * Timeouts and aborts are `timed_out`; everything else unknown is `network`.
+ */
+export function toCriticError(e: unknown): CriticError {
+  if (e instanceof CriticError) return e;
+  const name = typeof e === "object" && e !== null && "name" in e ? (e as { name: unknown }).name : "";
+  return new CriticError(name === "TimeoutError" || name === "AbortError" ? "timed_out" : "network");
+}

@@ -1,11 +1,14 @@
 import "server-only";
 import { z } from "zod";
-import { createAnthropicClient, DEFAULT_ANTHROPIC_MODEL, pingAnthropic } from "./anthropic.server";
+import { createAnthropicClient, pingAnthropic } from "./anthropic.server";
 import { CriticError } from "./errors";
 import { createMockClient } from "./mock";
 import { createOpenAiCompatClient, pingOpenAiCompat } from "./openaiCompat";
+import { DEFAULT_ANTHROPIC_MODEL, envValue, getServerDefault, type Env } from "./serverDefault.server";
 import { assertAllowedBaseUrl, createGuardedFetchOptions } from "./urlGuard.server";
-import type { CriticClient, CriticServerDefault } from "./types";
+import type { CriticClient } from "./types";
+
+export { getServerDefault, type Env };
 
 /*
  * Design §4.5 provider resolution for `/api/critique` and `/api/critique/test`. Rules only is a
@@ -21,8 +24,6 @@ export type CritiqueSettings = z.infer<typeof CritiqueSettingsSchema>;
 
 export const CritiqueRequestSchema = z.object({ topology: z.unknown(), settings: CritiqueSettingsSchema });
 export const CritiqueTestRequestSchema = z.object({ settings: CritiqueSettingsSchema });
-
-export type Env = Record<string, string | undefined>;
 
 /** Factories, injectable for tests. */
 export type ResolveDeps = {
@@ -46,29 +47,9 @@ export const defaultDeps: ResolveDeps = {
   fetch: (input, init) => globalThis.fetch(input, init),
 };
 
-/** An env value, with empty or whitespace-only treated as unset. */
-function envValue(env: Env, name: string): string | null {
-  const v = env[name]?.trim();
-  return v ? v : null;
-}
-
 function mockDelay(env: Env): number {
   const n = Number(envValue(env, "CRITIC_MOCK_DELAY_MS") ?? 0);
   return Number.isFinite(n) && n > 0 ? n : 0;
-}
-
-/** The server's configured provider, or null when only rules are available (design §4.5). */
-export function getServerDefault(env: Env = process.env): CriticServerDefault | null {
-  if (envValue(env, "CRITIC_PROVIDER") === "mock") return { provider: "mock", model: "mock" };
-  const provider = envValue(env, "CRITIC_DEFAULT_PROVIDER");
-  const model = envValue(env, "CRITIC_DEFAULT_MODEL");
-  if (provider === "anthropic" && envValue(env, "ANTHROPIC_API_KEY")) {
-    return { provider: "anthropic", model: model ?? DEFAULT_ANTHROPIC_MODEL };
-  }
-  if (provider === "openai" && envValue(env, "OPENAI_API_KEY") && envValue(env, "OPENAI_BASE_URL") && model) {
-    return { provider: "openai", model };
-  }
-  return null;
 }
 
 /** What to call, with everything needed to build a client or a ping. Holds the key: never log it. */

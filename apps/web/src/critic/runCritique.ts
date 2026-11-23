@@ -6,7 +6,7 @@ import { buildPrompt } from "../domain/critique/prompt";
 import { severityRank } from "../domain/critique/categories";
 import { runRules, type RuleFinding } from "../domain/critique/rules";
 import type { Topology } from "../domain/topology";
-import { CriticError } from "./errors";
+import { CriticError, toCriticError } from "./errors";
 import type { CriticClient, CritiqueResult } from "./types";
 
 /** A rule finding as a candidate, capped like the reconciler caps it (issues.ts ruleFields). */
@@ -51,13 +51,6 @@ function merge(rule: IssueCandidate, ai: IssueCandidate): IssueCandidate {
   if (src.fix !== undefined) out.fix = src.fix;
   if (src.fixRationale !== undefined) out.fixRationale = src.fixRationale;
   return out;
-}
-
-function toCriticError(e: unknown): CriticError {
-  if (e instanceof CriticError) return e;
-  const name = typeof e === "object" && e !== null && "name" in e ? (e as { name: unknown }).name : "";
-  // Never pass an upstream message through: only fixed copy reaches the user.
-  return new CriticError(name === "TimeoutError" || name === "AbortError" ? "timed_out" : "network");
 }
 
 /**
