@@ -1,8 +1,10 @@
 "use client";
 
 import { ReactFlowProvider } from "@xyflow/react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Canvas } from "../canvas/Canvas";
+import { CritiquePanel } from "../critique/CritiquePanel";
+import { useReconciler } from "../critique/useReconciler";
 import { CustomComponentDialog } from "../custom/CustomComponentDialog";
 import { Inspector } from "../inspector/Inspector";
 import { Palette } from "../palette/Palette";
@@ -56,7 +58,7 @@ function TopBarFrame({ children }: { children?: ReactNode }) {
     >
       <Logo />
       <h1 className="text-xl leading-none font-semibold tracking-tight">Whiplash</h1>
-      <span className="hidden border-l border-border pl-3 text-[13px] text-muted lg:inline">
+      <span className="hidden border-l border-border pl-3 text-[13px] text-muted 2xl:inline">
         System architecture canvas
       </span>
       <div className="ml-auto flex items-center gap-2">{children}</div>
@@ -79,6 +81,13 @@ type CustomDialogTarget = { defId: string | null } | null;
 
 function Shell() {
   useUndoShortcuts();
+  const { runNow } = useReconciler();
+  const panelScroll = useRef<HTMLDivElement>(null);
+  const reconcileNow = useCallback(() => void runNow(), [runNow]);
+  const runCritique = useCallback(() => {
+    runNow();
+    panelScroll.current?.scrollTo({ top: 0 });
+  }, [runNow]);
   const [customDialog, setCustomDialog] = useState<CustomDialogTarget>(null);
   const openNewCustom = useCallback(() => setCustomDialog({ defId: null }), []);
   const editCustom = useCallback((defId: string) => setCustomDialog({ defId }), []);
@@ -86,19 +95,18 @@ function Shell() {
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-background text-foreground">
       <TopBarFrame>
-        <TopBarActions onNewCustom={openNewCustom} />
+        <TopBarActions onNewCustom={openNewCustom} onRunCritique={runCritique} />
       </TopBarFrame>
       <div className="flex min-h-0 flex-1">
         <Palette onNewCustom={openNewCustom} onEditDef={editCustom} />
         <main className="relative min-w-0 flex-1">
           <Canvas />
         </main>
-        <aside
-          data-testid="inspector"
-          aria-label="Inspector"
-          className="h-full w-72 flex-none overflow-y-auto border-l border-border bg-surface"
-        >
-          <Inspector onEditDef={editCustom} />
+        <aside className="flex h-full w-72 flex-none flex-col border-l border-border bg-surface">
+          <section data-testid="inspector" aria-label="Inspector" className="max-h-[50%] flex-none overflow-y-auto">
+            <Inspector onEditDef={editCustom} />
+          </section>
+          <CritiquePanel ref={panelScroll} onReconcile={reconcileNow} />
         </aside>
       </div>
       <CustomComponentDialog open={customDialog !== null} defId={customDialog?.defId ?? null} onClose={closeCustom} />
@@ -106,7 +114,7 @@ function Shell() {
   );
 }
 
-/** App shell: top bar, left palette, canvas, right inspector. Must be inside <BoardProvider>. */
+/** App shell: top bar, left palette, canvas, right inspector over the critique panel. Must be inside <BoardProvider>. */
 export function Editor() {
   return (
     <ReactFlowProvider>

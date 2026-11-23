@@ -1,30 +1,11 @@
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { parseTopology } from "../src/domain/topology";
-import { centre, dragToCanvas } from "./helpers";
+import { centre, dragToCanvas, twoClients } from "./helpers";
 
 const nodesOf = (page: Page, kind: string) => page.locator(`[data-testid=node][data-kind="${kind}"]`);
 const avatars = (page: Page) => page.locator('[data-testid^="presence-avatar-"]');
 const cursors = (page: Page) => page.locator('[data-testid^="remote-cursor-"]');
-const newRoom = () => `e2e-${Math.random().toString(36).slice(2, 10)}`;
-
-async function openRoom(browser: Browser, room: string) {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  await page.goto(`/?room=${room}`);
-  await expect(page.locator(".react-flow")).toBeVisible();
-  await expect(page.getByTestId("topbar-connection")).toHaveAttribute("data-status", "connected");
-  await expect(page.getByTestId("presence-self")).toBeVisible();
-  return { context, page };
-}
-
-async function twoClients(browser: Browser) {
-  const room = newRoom();
-  const a = await openRoom(browser, room);
-  const b = await openRoom(browser, room);
-  return { a: a.page, b: b.page, close: () => Promise.all([a.context.close(), b.context.close()]) };
-}
-
 async function selfName(page: Page): Promise<string> {
   const title = (await page.getByTestId("presence-self").getAttribute("title")) ?? "";
   return title.replace(/ \(you\).*$/, "");

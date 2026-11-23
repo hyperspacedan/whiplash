@@ -9,12 +9,13 @@ import { downloadJson } from "../../lib/download";
 import { readTopologyFile } from "../../lib/readTopologyFile";
 import type { ConnectionStatus } from "../../sync/connectionStatus";
 import { useConnectionStatus } from "../../sync/useBoardDoc";
+import { RunCritiqueButton } from "../critique/RunCritiqueButton";
 import { PresenceStack } from "../presence/PresenceStack";
 import { Toast, type ToastMessage } from "../ui/Toast";
 import { useBoard } from "../editor/BoardContext";
 
 const BTN =
-  "inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 text-[13px] font-medium text-foreground transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-surface";
+  "inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-surface px-2.5 text-[13px] font-medium text-foreground transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-surface";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 export function exportFilename(d = new Date()): string {
@@ -65,7 +66,7 @@ function ConnectionPill() {
   );
 }
 
-export function TopBarActions({ onNewCustom }: { onNewCustom: () => void }) {
+export function TopBarActions({ onNewCustom, onRunCritique }: { onNewCustom: () => void; onRunCritique: () => void }) {
   const { doc, undo, endGesture } = useBoard();
   const { canUndo, canRedo } = useUndoAvailability(undo);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -110,6 +111,8 @@ export function TopBarActions({ onNewCustom }: { onNewCustom: () => void }) {
         <Link2 size={15} aria-hidden />
         Share
       </button>
+      <span className="mx-1 h-5 w-px bg-border" aria-hidden />
+      <RunCritiqueButton onRun={onRunCritique} onToast={show} className={BTN} />
       <span className="mx-1 h-5 w-px bg-border" aria-hidden />
       <button type="button" data-testid="topbar-custom" className={BTN} onClick={onNewCustom} aria-haspopup="dialog">
         <Plus size={15} aria-hidden />

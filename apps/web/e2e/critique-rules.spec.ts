@@ -1,0 +1,153 @@
+import { expect, test, type Page } from "@playwright/test";
+import path from "node:path";
+import { twoClients } from "./helpers";
+
+const fixture = (n: string) => path.join(__dirname, "fixtures", n);
+const nodesOf = (page: Page, kind: string) => page.locator(`[data-testid=node][data-kind="${kind}"]`);
+const cards = (page: Page) => page.getByTestId("issue-card");
+const card = (page: Page, fp: string) => page.locator(`[data-testid=issue-card][data-fingerprint="${fp}"]`);
+
+const SPOF = "spof:fx-db";
+const UNBOUNDED = "unbounded_traffic:fx-db,fx-gw";
+
+async function importGatewayPostgres(page: Page) {
+  await page.getByTestId("topbar-import-input").setInputFiles(fixture("gateway-postgres.json"));
+  await expect(nodesOf(page, "postgres")).toHaveCount(1);
+}
+
+async function expectBothRulesOpen(page: Page) {
+  await expect(cards(page)).toHaveCount(2);
+  for (const fp of [SPOF, UNBOUNDED]) {
+    await expect(card(page, fp)).toHaveAttribute("data-status", "open");
+    await expect(card(page, fp)).toHaveAttribute("data-sources", "rule");
+  }
+  await expect(card(page, SPOF)).toHaveAttribute("data-severity", "high");
+  await expect(page.getByTestId("critique-open-count")).toHaveText("2");
+}
+
+async function openClosedSection(page: Page) {
+  const toggle = page.getByTestId("critique-closed-toggle");
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+}
+
+test("live rules flag gateway→postgres for both clients without running critique", async ({ browser }) => {
+  const { a, b, close } = await twoClients(browser);
+  try {
+    await expect(a.getByTestId("critique-panel")).toBeVisible();
+    await importGatewayPostgres(a);
+    for (const page of [a, b]) {
+      await expectBothRulesOpen(page);
+      await expect(nodesOf(page, "apiGateway")).toHaveAttribute("data-flag", "open");
+      await expect(nodesOf(page, "postgres")).toHaveAttribute("data-flag", "open");
+      await expect(page.getByTestId("edge")).toHaveAttribute("data-flag", "open");
+    }
+  } finally {
+    await close();
+  }
+});
+
+test("hovering a card highlights its nodes", async ({ browser }) => {
+  const { a, b, close } = await twoClients(browser);
+  try {
+    await importGatewayPostgres(a);
+    await expectBothRulesOpen(b);
+    await card(a, UNBOUNDED).hover();
+    await expect(nodesOf(a, "apiGateway")).toHaveAttribute("data-flag", "hover");
+    await expect(nodesOf(a, "postgres")).toHaveAttribute("data-flag", "hover");
+    await expect(a.getByTestId("edge")).toHaveAttribute("data-flag", "hover");
+    // Hover is this tab's UI state only.
+    await expect(nodesOf(b, "apiGateway")).toHaveAttribute("data-flag", "open");
+    await expect(nodesOf(b, "postgres")).toHaveAttribute("data-flag", "open");
+    // Leaving the card drops the highlight back to the open ring.
+    await a.getByTestId("top-bar").hover();
+    await expect(nodesOf(a, "apiGateway")).toHaveAttribute("data-flag", "open");
+  } finally {
+    await close();
+  }
+});
+
+test("Fix inserts Redis between them, resolves for both, Ctrl+Z reopens", async ({ browser }) => {
+  const { a, b, close } = await twoClients(browser);
+  try {
+    await importGatewayPostgres(a);
+    await expectBothRulesOpen(b);
+    await card(a, UNBOUNDED).getByTestId("issue-fix").click();
+    for (const page of [a, b]) {
+      await expect(nodesOf(page, "redis")).toHaveCount(1);
+      await openClosedSection(page);
+      await expect(card(page, UNBOUNDED)).toHaveAttribute("data-status", "resolved");
+    }
+
+    await a.locator(".react-flow__pane").click({ position: { x: 8, y: 8 } });
+    await a.keyboard.press("Control+z");
+    for (const page of [a, b]) {
+      await expect(nodesOf(page, "redis")).toHaveCount(0);
+      await expect(card(page, UNBOUNDED)).toHaveAttribute("data-status", "open");
+    }
+  } finally {
+    await close();
+  }
+});
+
+test("dismiss syncs and reopen restores", async ({ browser }) => {
+  const { a, b, close } = await twoClients(browser);
+  try {
+    await importGatewayPostgres(a);
+    await expectBothRulesOpen(a);
+    await expectBothRulesOpen(b);
+    await card(b, UNBOUNDED).getByTestId("issue-dismiss").click();
+    // Park b's pointer off the panel: a card re-entering under a resting cursor is really hovered.
+    await b.getByTestId("top-bar").hover();
+
+    await openClosedSection(a);
+    const closed = a.getByTestId("critique-closed").locator(`[data-testid=issue-card][data-fingerprint="${UNBOUNDED}"]`);
+    await expect(closed).toHaveAttribute("data-status", "dismissed");
+    await expect(a.getByTestId("critique-open-count")).toHaveText("1");
+    // A dismissed issue no longer flags the gateway (only the unbounded issue covers it).
+    await expect(nodesOf(a, "apiGateway")).toHaveAttribute("data-flag", "none");
+
+    await closed.getByTestId("issue-reopen").click();
+    await expect(card(b, UNBOUNDED)).toHaveAttribute("data-status", "open");
+    await expect(card(a, UNBOUNDED)).toHaveAttribute("data-status", "open");
+    await expect(nodesOf(b, "apiGateway")).toHaveAttribute("data-flag", "open");
+  } finally {
+    await close();
+  }
+});
+
+test("stale fix is disabled", async ({ browser }) => {
+  const { a, b, close } = await twoClients(browser);
+  try {
+    await importGatewayPostgres(a);
+    await expectBothRulesOpen(b);
+    await card(a, UNBOUNDED).getByTestId("issue-dismiss").click();
+    await expect(card(b, UNBOUNDED)).toHaveCount(0); // b's closed section is collapsed
+
+    await b.getByTestId("edge").locator("path.wl-edge-path").click({ force: true });
+    await b.keyboard.press("Delete");
+    await expect(b.getByTestId("edge")).toHaveCount(0);
+    await expect(a.getByTestId("edge")).toHaveCount(0);
+
+    await openClosedSection(a);
+    const dismissed = card(a, UNBOUNDED);
+    await expect(dismissed).toHaveAttribute("data-status", "dismissed");
+    await expect(dismissed.getByTestId("issue-fix-stale")).toHaveText("Board changed — re-run critique");
+    await expect(dismissed.getByTestId("issue-fix")).toBeDisabled();
+  } finally {
+    await close();
+  }
+});
+
+test("run critique in rules-only mode refreshes and toasts", async ({ browser }) => {
+  const { a, close } = await twoClients(browser);
+  try {
+    await importGatewayPostgres(a);
+    await expectBothRulesOpen(a);
+    await a.getByTestId("run-critique").click();
+    await expect(a.getByTestId("toast")).toHaveText("Rules checked: 2 open issues");
+    await expectBothRulesOpen(a);
+  } finally {
+    await close();
+  }
+});

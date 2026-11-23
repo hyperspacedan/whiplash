@@ -3,6 +3,7 @@
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, useInternalNode, type EdgeProps, type InternalNode } from "@xyflow/react";
 import type { EdgeKind } from "../../../domain/topology";
 import type { FlowEdge } from "../../../doc/flowStore";
+import { useIssueFlag } from "../../critique/useIssueFlag";
 import { floatingAnchors, type Rect } from "./floating";
 
 function rectOf(n: InternalNode | undefined): Rect | null {
@@ -15,12 +16,13 @@ function rectOf(n: InternalNode | undefined): Rect | null {
 /**
  * Shared edge renderer: picks facing sides of the two nodes (so layouts in any
  * direction read cleanly), draws a bezier via BaseEdge, and carries the DOM
- * contract (`data-testid="edge"`, `data-edge-kind`).
+ * contract (`data-testid="edge"`, `data-edge-kind`, `data-flag` from the critique store).
  */
 export function EdgeShell({ props, kind }: { props: EdgeProps<FlowEdge>; kind: EdgeKind }) {
   const { id, source, target, data } = props;
   const s = rectOf(useInternalNode(source));
   const t = rectOf(useInternalNode(target));
+  const flag = useIssueFlag("edge", id);
   const anchors =
     s && t
       ? floatingAnchors(s, t)
@@ -39,7 +41,7 @@ export function EdgeShell({ props, kind }: { props: EdgeProps<FlowEdge>; kind: E
   const markerId = `wl-arrow-${id}`;
 
   return (
-    <g data-testid="edge" data-edge-kind={kind}>
+    <g data-testid="edge" data-edge-kind={kind} data-flag={flag}>
       <defs>
         <marker
           id={markerId}
