@@ -12,6 +12,7 @@
     "typecheck": "next typegen && tsc --noEmit"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.6.0",
     "@xyflow/react": "^12.12.1",
     "lucide-react": "^1.77.0",
     "motion": "^14.14.0",
@@ -21,6 +22,8 @@
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "roughjs": "^4.6.6",
+    "server-only": "0.0.1",
+    "undici": "8.12.4",
     "y-protocols": "^1.0.7",
     "y-websocket": "^3.1.0",
     "yjs": "^13.6.33",

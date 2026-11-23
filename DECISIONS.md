@@ -337,3 +337,113 @@ A log of non-obvious technical decisions: what the situation was, what was caugh
 **Caught:** The read guards validated node values but not their keys. A peer's `nodes.set("bad id!", …)` or a 65-character key rendered on the canvas, while export emitted that id and failed `parseTopology`.
 **Fix:** `readNodeId` checks the key, and both `docToTopology` and the flow store skip nodes whose key fails it, so canvas and export agree. Edges to such a node drop through the existing dangling-endpoint check, and a child of such a group is freed. Edge and def keys were already covered: their records must carry an `ELEMENT_ID` id equal to the key.
 **Why:** Export must always pass `parseTopology`, and the canvas should never show a node that export leaves out.
+
+## 2026-11-23 — Critic settings stay in localStorage and localhost providers are called browser-direct (Phase 3 confirms the 2026-11-20 decisions)
+
+**Context:** Phase 3 adds the settings dialog (provider, base URL, model, API key) and the Run critique button.
+**Caught:** Two risks. Anything in the `Y.Doc` syncs to every collaborator, and the key header on `/api/critique` could leak through logs or errors. And a server cannot reach a user's `localhost` Ollama.
+**Fix:** Settings are read and written only through a `localStorage` module and never touch the doc or awareness. With a localhost base URL (`localhost`, `127.0.0.1`, `[::1]`) the browser runs the critique itself and never calls our server, and no key is sent there; a leftover key from a remote preset is ignored. For the server path the key travels in an `x-critic-key` header, goes to one client instance, and appears in no response, error or log. A unit test sends a recognisable key through the failure paths and checks every response body and `console.*` call. Save and Test require a key for Anthropic and remote OpenAI-compatible providers, because without one the route would quietly fall back to the server default.
+**Why:** Keys are per-user secrets, so the shared doc must not hold them. The browser is the only place that can reach a local model, and this keeps keys off our server where they are not needed.
+
+## 2026-11-23 — The AI only emits patches from a closed vocabulary, validated twice
+
+**Context:** A critique issue can carry a one-click fix made of patches (`addNode`, `addEdge`, `updateNodeData`, `insertBetween`).
+**Caught:** Free-form AI output can reference nodes that do not exist, produce out-of-range values, or become stale between the critique and the click. Review rounds found specifics: a SPOF fix label from a 100-character node label broke the 80-character cap; refs were ambiguous when they equalled a real node id; `kind` was unbounded.
+**Fix:** `PatchSchema` is strict: `kind` must be a catalog kind or an existing `custom:<defId>`, `ref` is `^[a-z][a-z0-9_]{0,15}$` and unique per fix, `kind` is capped at 100 characters, and refs are accepted only as `addEdge` endpoints (`near` and `updateNodeData.nodeId` must be real nodes; a ref equal to an existing node id is rejected). `validatePatches` is pure and runs once when issues are guarded and again against the current doc inside `applyFix`; a stale fix returns `stale` and writes nothing, and the button shows "Board changed — re-run critique". A rule-generated label goes through `patchLabel`, which cuts to fit, never splits a surrogate pair, and falls back to "Node". A bad patch drops only the fix, not the issue. An empty `fix: []` counts as no fix, and a rationale is dropped whenever its fix is.
+**Why:** Every change is validated, previewable and one undo step (`FIX_ORIGIN`, bracketed by `endGesture()`). Planners also cap rule-derived text so a stored issue always passes the schema; otherwise it would be ignored on read and rewritten on every reconcile, a write loop. Small trade-offs that follow: `insertBetween` drops the original edge's label (it described the old hop), a duplicate edge from `addEdge` is a no-op inside a fix rather than stale, and `addNode` without `near` lands at x=220 after the overlap search, not exactly at (0,0). Placement uses the midpoint of the endpoints' top-left positions rather than their centres, which is the same for equal-sized nodes.
+
+## 2026-11-23 — Every client reconciles rule findings, idempotently; no leader, no server, no sync gate
+
+**Context:** Live rule findings must become issues in the shared `critiques` map. Three designs: every client reconciles (A), a leader client elected by lowest awareness `clientID` (B), or the ws-server reconciles (C).
+**Caught:** B has fewer writes but a slow or backgrounded leader stalls everyone's panel and leadership churns as people join and leave. C would make the schema-agnostic ws-server import the rules and know the doc schema.
+**Fix:** A. Each client re-runs the rules 300 ms after a change and writes a key only when its semantic value differs from the stored one (timestamps and `createdBy` are ignored in the comparison), so clients converge and stop writing. Writes use `RECONCILE_ORIGIN`, outside the undo scope. There is no sync gate: a client that has not synced has an empty `critiques` map, so it cannot wrongly resolve anything, and sync step 2 delivers nodes and critiques in one update before the reconciler re-runs. Reopening a resolved issue runs the reconciler immediately, since the reconciler observes only nodes, edges and defs and would otherwise leave a reopened issue stale until the next board edit.
+**Why:** It needs no coordination, works with one tab or a peer offline, and works for someone running only `next dev` with the ws-server down. Concurrent writers cost an occasional redundant write, never a wrong result.
+
+## 2026-11-23 — Liveness belongs to the rules; the AI owns the issue's text
+
+**Context:** One issue can be raised by a rule, by the AI, or both (`sources`). Someone has to say when it is still live and whose wording is shown.
+**Caught:** Review rounds found holes. An AI-only issue whose fingerprint a live rule finding later matched stayed suppressed. A re-run of the AI could resolve an issue whose finding was still live. And a rule-only refresh left stale `edgeIds` after the edge set changed (an `unbounded_traffic` pair going from two edges to one).
+**Fix:** If the `rule` source is present, the rule decides open or resolved, whether or not the AI also commented, and `sources` is untouched so Ctrl+Z on a fix reopens it. Only a `['rule']` issue has its title, detail, severity, fix and rationale refreshed from the finding (including `edgeIds`); once the AI has commented it owns those fields and the reconciler changes only `status`. The planner adopts an AI-only issue whose key now has a live finding (rule unioned in, reopened unless dismissed, AI text kept), and the AI replacement hands an absent AI-only issue with a live finding to the rule rather than resolving it. On AI upsert, `fix` and `fixRationale` fall back to the stored values when the AI gave none, severity is the higher of the two, and `edgeIds` are the union, capped at 50. A resolved issue with a rule source whose finding is gone is not reopened by the AI. AI-only issues absent from a re-run are resolved, and both-sourced ones lose the `ai` source. After a successful fix on an issue with no rule source, it is marked resolved in a separate reconcile write. A dismissed issue is never touched, including by a fix on its card.
+**Why:** Rules are ground truth about structure, so the AI cannot re-raise a fixed structural issue, and an issue cannot be stuck open or resolved against what the rules say. The AI's wording is richer, so it is kept once present.
+
+## 2026-11-23 — Outbound URL guard at connect time with undici, not resolve-then-fetch
+
+**Context:** The OpenAI-compatible provider fetches a user-supplied base URL from our server, so it must not reach internal addresses (SSRF).
+**Caught:** The design's `dns.lookup` then `fetch` has a DNS-rebinding gap because `fetch` resolves the name again. Node's built-in undici is not importable, and mixing the npm `undici` `Agent` with Node's global `fetch` risks a version mismatch.
+**Fix:** `assertAllowedBaseUrl` checks the URL up front (https only, no query or fragment, no blocked IP literals). The address check happens at connect time through an `undici` `Agent` whose `connect.lookup` rejects blocked addresses, used as the `dispatcher` of undici's own `fetch`. That Agent is shared and created lazily. The blocklist covers private, loopback and link-local ranges, IPv4 embedded in IPv6 (mapped, compatible, translated, 6to4), site-local `fec0::/10`, and the NAT64 local-use `64:ff9b:1::/48` wholesale, because RFC 6052 places the IPv4 address differently per prefix length and the operator's length is unknown. Anything that is not an IP address fails closed. Redirects use `redirect: 'manual'` and any 3xx maps to `blocked_url`, refining the design's `redirect: 'error'`, which gave a generic network error; the effect is the same and the code is distinct. A guard failure inside a fetch error's `cause` chain is surfaced as `blocked_url`. `server-only@0.0.1` is added and aliased to an empty stub in vitest so node tests can import `*.server.ts`.
+**Why:** It closes the rebinding gap for about 20 lines and checks the address actually connected to.
+
+## 2026-11-23 — The wire schema uses a plain union, not a discriminated union
+
+**Context:** `AiCritiqueSchema` is turned into JSON Schema for provider structured outputs.
+**Caught:** zod 4's `toJSONSchema` emits `oneOf` for a `z.discriminatedUnion`, and structured outputs support only `anyOf`. Structured outputs also reject `min`/`max`/`length`/`pattern`, optional properties and open objects.
+**Fix:** The wire patches are a plain `z.union` of strict objects with a literal `op`, with nullable fields instead of optional ones. The stricter `PatchSchema` used for validation after parsing can stay a discriminated union and enforce all the caps. A unit test asserts the generated JSON Schema has no `oneOf`, `minLength`, `maxLength`, `minimum`, `maximum` or `pattern`, and the top-level `$schema` key is stripped from the OpenAI `json_schema` request. A response that fails the strict parse gets a lenient pass that accepts any `fix` array; only when that fails too is it `invalid_response` (the OpenAI path repairs first, up to 2 repair turns, so at most 3 requests). Guard-level drops null the fix, and keep the issue, for any patch that fails the wire patch schema, `PatchSchema` or `validatePatches` (see the fix-wave entry below). Any 400 or 422 on the first request retries once as `json_object`; the error body is never read, so the retry does not depend on it mentioning `response_format`.
+**Why:** The provider rejects what its schema language cannot express, so the wire schema is the lowest common denominator and the real checks run after parsing.
+
+## 2026-11-23 — Anthropic `beta.messages.parse` with `fallbacks: 'default'`, and `effort: 'medium'`
+
+**Context:** The Anthropic client needs typed output and a plan for refusals.
+**Caught:** A plain call can end in a refusal that a different model in the same family would answer, and a missing parsed output must not be treated as success.
+**Fix:** Call `client.beta.messages.parse` with `output_config.format: betaZodOutputFormat(AiCritiqueSchema)`. For models in the fallback-capable set, also send the server-side fallback beta and `fallbacks: 'default'`; a refusal from the whole chain is `model_declined`, `stop_reason: max_tokens` or a null `parsed_output` is `invalid_response`. SDK errors map through their typed classes, never by matching messages. `effort` is set explicitly to `medium`, the model's default.
+**Why:** The fallback gives a refused request a second chance without our own retry logic. Setting `effort` makes the latency and quality trade-off a visible, reviewable choice instead of an implicit default.
+
+## 2026-11-23 — The flag pulse is CSS, not Motion
+
+**Context:** An issue flags its nodes and edges, with a stronger state on card hover.
+**Caught:** The 2026-11-20 decision keeps Motion off nodes and edges because it fights drag and remote updates.
+**Fix:** The flag is a `data-flag` attribute (`none`, `open`, `hover`) fed by a per-doc `CritiqueStore` through `useSyncExternalStore`, so only nodes whose flag changes re-render. The ring is a CSS `outline` pulse, not `box-shadow`, so it composes with selection and stacked-replica shadows, and `open` and `hover` share one animation name so it does not restart on hover. Card hover is cleared when a card leaves, since a removed element gets no `mouseleave`; exiting cards use `data-testid="issue-card-exiting"` and `aria-hidden`. Motion still animates the panel chrome.
+**Why:** CSS costs nothing during drags, and the attribute is directly assertable in e2e.
+
+## 2026-11-23 — The mock is the server default under test
+
+**Context:** E2e must run a critique without a real provider or a key.
+**Caught:** Opening Settings in every test is slow, and a real provider in CI is flaky and costly.
+**Fix:** With `CRITIC_PROVIDER=mock` the server default is the mock, settings default to `server`, and the mock overrides any user Anthropic or OpenAI choice on the server, so CI never reaches a real provider. It is deterministic: for each gateway or load balancer to database traffic edge it returns an `unbounded_traffic` issue with the rule's fingerprint (so the rule and AI badges merge), grouping parallel edges by pair as the rule does, plus one `observability` issue and nothing for an empty board. `CRITIC_MOCK_DELAY_MS` exercises the spinner. The browser-direct localhost path is unaffected. The run button ignores clicks while busy through a ref rather than `disabled`, so it keeps focus and width.
+**Why:** The e2e covers the whole path in a single click and cannot spend money or hit the network.
+
+## 2026-11-23 — Inspector and critique panel are stacked in one right column
+
+**Context:** The critique panel needs room next to the existing inspector.
+**Caught:** Tabs hide the inspector when an issue is clicked and need auto-switch rules. Two columns leave about 430 px of canvas at 1280 px.
+**Fix:** One right column: the inspector on top at its natural height (capped at 50%) and the critique panel below. The top-bar subtitle shows only at `2xl` and buttons are `whitespace-nowrap` so the extra buttons fit at 1280 px. The panel's toast host and the palette's were folded into a single `ToastProvider`.
+**Why:** It keeps `data-testid="inspector"` and the existing e2e tests, and the canvas stays wide.
+
+## 2026-11-23 — Corrections caught by reviews during Phase 3 execution
+
+**Context:** Each task had a spec and quality review; these are the suboptimal choices they caught (some the plan's, some the implementer's), beyond those in the entries above.
+**Caught and fixed:**
+- Transaction origins were bare strings; they are now namespaced constants (`critic-fix`, `critique-reconcile`).
+- Two copies of `toCriticError` existed; there is one, in a module with no server-only imports. A client disconnect is now reported as `network`, not an upstream timeout.
+- The page imported a heavy server module for the default provider; it now imports a light `serverDefault.server.ts`.
+- `unbounded_traffic` merges parallel edges into one finding so fingerprints stay unique, and `over_capacity` omits its fix when it would not raise replicas.
+- The OpenAI client now calls `assertAllowedBaseUrl` before every user-URL fetch, because IP literals skip the DNS lookup.
+- The route rate-limits after validation, so malformed requests do not use up tokens; the test route logs with a distinct prefix; a user `openai` choice with a key but no base URL or model is `bad_request`, not a silent fall-through; responses are `no-store`; the 200 body is re-validated client-side before it reaches the doc.
+- An unknown non-`CriticError` maps to `timed_out` only for TimeoutError or AbortError, otherwise to `network`, and its message is never surfaced.
+- A flaky e2e (`dismiss syncs and reopen restores`) was a test clicking during an exit-animation layout shift; it now waits for `issue-card-exiting` to reach zero. An optional UX follow-up is `AnimatePresence mode="popLayout"` so the section does not jump after a dismiss.
+**Why:** Recording them keeps the reasoning with the code, so later phases do not reintroduce them.
+
+## 2026-11-23 — Phase 3 final-review fix wave
+
+**Context:** The whole-branch review of Phase 3 found four important issues and a few minor ones; all were fixed before merge.
+**Caught and fixed:**
+- **A fix could be applied twice (I1).** `fixValid` used the reconciler's topology, which refreshes 300 ms later, and closed cards still offered Fix, so a double click (or a click on a resolved SPOF card) added a second replica. Fix now goes through `applyIssueFix`, which re-reads the issue from the doc and acts only while it is `open`; the card reconciles right after a successful fix; Fix is disabled on resolved and dismissed cards (this overturns the earlier choice that closed cards render fix state); exiting ghost cards get `pointer-events-none`. The stale-fix e2e now uses an open `ai rule` card whose AI fix names one of two parallel edges a peer deleted.
+- **Live reconcile never pruned (I2).** Only an AI run applied `planPrune`, so a rules-only board grew the `critiques` map past 200 entries. `reconcileRules` now prunes in the same `RECONCILE_ORIGIN` transaction; deletes are idempotent, so concurrent clients converge.
+- **Edge-only AI issues collided (I3).** An AI issue with only `edgeIds` got the fingerprint `<category>:`, so several collapsed into one, it never resolved, and its card showed nothing. `guardAiCritique` now unions each kept edge's endpoints into `nodeIds` (capped at 50) before fingerprinting.
+- **One bad patch rejected the whole AI response (I4).** Plan Review Focus 1 says a bad patch loses its fix and keeps its issue; ruling C (an unknown `op` fails the whole response) is overturned. `parseAiCritique` tries the strict `AiCritiqueSchema` (still the JSON Schema source), then a lenient pass with `fix: unknown[]`; `guardAiCritique` checks each raw patch against the wire patch schema and `PatchSchema`. `runCritique` uses it for every provider, and the OpenAI-compatible client accepts a lenient pass before it spends a repair turn. Anthropic is constrained to the strict schema by structured outputs, so its SDK-side parse is unchanged.
+- **Unbounded upstream body (M2).** The OpenAI-compatible client reads the response through a byte counter on the web stream (browser and Node alike) and cancels past 2 MiB as `invalid_response`.
+- **SDK logging (M3).** The Anthropic client is built with `logLevel: 'off'`, so the route's one log line per request does not depend on `ANTHROPIC_LOG`.
+- **Content type (M4).** `/api/critique` and `/api/critique/test` answer 415 unless `content-type` starts with `application/json`. The error code stays `bad_request` (the user-facing copy would be the same), so the `CriticErrorCode` union is unchanged; only the status differs.
+- Minor: `planAiRun` takes `fix` and `fixRationale` from the same source; a self-loop reads "<label> depends on itself"; Run critique empties the live region at the start of each run so a repeated "0 new issues" is announced again.
+**Why:** Each one either corrupted shared state (a duplicate replica, an unbounded map, merged issues) or contradicted the plan's own review focus.
+
+## 2026-11-23 — Known limitations (Phase 3)
+
+**Context:** Deliberate gaps accepted to ship the critic.
+**Limitations:**
+- **Concurrent Run critique upserts are last-writer-wins per key.** Two clients running at once on the same fingerprint can lose one side's source union until the next run or reconcile.
+- **The rate limiter is per process and in memory,** so with several server instances each has its own budget.
+- **Its key is the first `x-forwarded-for` hop, which a client can spoof** unless a trusted proxy overwrites the header. Fine for a single-instance demo; Phase 5 deploy hardening must use the proxy-appended hop or a platform IP header.
+- **An AI-only fix's `resolved` status is not undone by Ctrl+Z.** Rule issues reopen because the reconciler sees the finding return; an AI-only issue has no rule to do that, and the status write is a separate non-undoable step.
+- **Parallel gateway-to-database edges produce several `redis` inserts in one fix,** because the finding merges the pair but the fix holds one `insertBetween` per edge.
+- **A stored hand-edited setting is not re-validated at run time,** so an `anthropic` choice without a key falls back to the server default.
+**Why:** Each is rare or harmless at demo scale and the board stays consistent.

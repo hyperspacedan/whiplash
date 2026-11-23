@@ -1,7 +1,9 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
+import { CriticConfigContext } from "../../critic/CriticConfigContext";
+import type { CriticServerDefault } from "../../critic/types";
 import { isValidRoomId, newRoomId } from "../../sync/room";
 import { ConnectionStatusContext, useBoardDoc } from "../../sync/useBoardDoc";
 import { BoardProvider } from "./BoardContext";
@@ -21,7 +23,13 @@ function Room({ roomId, wsUrl }: { roomId: string; wsUrl: string }) {
 }
 
 /** Routes `/?room=<id>`: a missing or invalid room is replaced by a fresh random one. */
-export function BoardClient({ wsUrl }: { wsUrl: string }) {
+export function BoardClient({
+  wsUrl,
+  criticServerDefault,
+}: {
+  wsUrl: string;
+  criticServerDefault: CriticServerDefault | null;
+}) {
   const router = useRouter();
   const room = useSearchParams().get("room");
   const valid = room !== null && isValidRoomId(room);
@@ -38,6 +46,17 @@ export function BoardClient({ wsUrl }: { wsUrl: string }) {
     router.replace(`/?room=${newRoomId()}`);
   }, [valid, router]);
 
+  const provider = criticServerDefault?.provider;
+  const model = criticServerDefault?.model;
+  const criticConfig = useMemo(
+    () => ({ serverDefault: provider !== undefined && model !== undefined ? { provider, model } : null }),
+    [provider, model],
+  );
+
   if (!valid) return <EditorSkeleton />;
-  return <Room key={room} roomId={room} wsUrl={wsUrl} />;
+  return (
+    <CriticConfigContext.Provider value={criticConfig}>
+      <Room key={room} roomId={room} wsUrl={wsUrl} />
+    </CriticConfigContext.Provider>
+  );
 }

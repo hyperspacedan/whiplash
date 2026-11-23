@@ -1,4 +1,4 @@
-import type { Locator, Page } from "@playwright/test";
+import { expect, type Browser, type Locator, type Page } from "@playwright/test";
 
 export async function centre(locator: Locator) {
   const box = await locator.boundingBox();
@@ -16,4 +16,25 @@ export async function dragToCanvas(page: Page, kind: string, to: { x: number; y:
   await page.mouse.move(from.x + 20, from.y + 5, { steps: 4 });
   await page.mouse.move(to.x, to.y, { steps: 12 });
   await page.mouse.up();
+}
+
+export const newRoom = () => `e2e-${Math.random().toString(36).slice(2, 10)}`;
+
+/** A fresh browser context on `room`, waiting until it is synced and has announced itself. */
+export async function openRoom(browser: Browser, room: string) {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto(`/?room=${room}`);
+  await expect(page.locator(".react-flow")).toBeVisible();
+  await expect(page.getByTestId("topbar-connection")).toHaveAttribute("data-status", "connected");
+  await expect(page.getByTestId("presence-self")).toBeVisible();
+  return { context, page };
+}
+
+/** Two isolated clients in one new room. */
+export async function twoClients(browser: Browser) {
+  const room = newRoom();
+  const a = await openRoom(browser, room);
+  const b = await openRoom(browser, room);
+  return { a: a.page, b: b.page, close: () => Promise.all([a.context.close(), b.context.close()]) };
 }

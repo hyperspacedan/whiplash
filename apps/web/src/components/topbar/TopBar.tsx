@@ -1,7 +1,7 @@
 "use client";
 
-import { Download, Link2, Plus, Redo2, Undo2, Upload } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { Download, Link2, Plus, Redo2, Settings, Undo2, Upload } from "lucide-react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import type * as Y from "yjs";
 import { docToTopology, loadTopology } from "../../doc/topology";
 import { GROUP_KIND, NOTE_KIND } from "../../domain/topology";
@@ -9,12 +9,13 @@ import { downloadJson } from "../../lib/download";
 import { readTopologyFile } from "../../lib/readTopologyFile";
 import type { ConnectionStatus } from "../../sync/connectionStatus";
 import { useConnectionStatus } from "../../sync/useBoardDoc";
+import { RunCritiqueButton } from "../critique/RunCritiqueButton";
 import { PresenceStack } from "../presence/PresenceStack";
-import { Toast, type ToastMessage } from "../ui/Toast";
+import { useToast } from "../ui/ToastContext";
 import { useBoard } from "../editor/BoardContext";
 
 const BTN =
-  "inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 text-[13px] font-medium text-foreground transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-surface";
+  "inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-surface px-2.5 text-[13px] font-medium text-foreground transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-surface";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 export function exportFilename(d = new Date()): string {
@@ -65,16 +66,18 @@ function ConnectionPill() {
   );
 }
 
-export function TopBarActions({ onNewCustom }: { onNewCustom: () => void }) {
+type ActionsProps = {
+  onNewCustom: () => void;
+  onRunCritique: () => void;
+  onAnnounce: (text: string) => void;
+  onOpenSettings: () => void;
+};
+
+export function TopBarActions({ onNewCustom, onRunCritique, onAnnounce, onOpenSettings }: ActionsProps) {
   const { doc, undo, endGesture } = useBoard();
   const { canUndo, canRedo } = useUndoAvailability(undo);
   const fileRef = useRef<HTMLInputElement>(null);
-  const [toast, setToast] = useState<ToastMessage | null>(null);
-  const nextId = useRef(0);
-  const show = useCallback((kind: ToastMessage["kind"], text: string) => {
-    setToast({ id: ++nextId.current, kind, text });
-  }, []);
-  const dismiss = useCallback(() => setToast(null), []);
+  const show = useToast();
 
   const onImport = async (e: ChangeEvent<HTMLInputElement>) => {
     const input = e.currentTarget;
@@ -111,6 +114,19 @@ export function TopBarActions({ onNewCustom }: { onNewCustom: () => void }) {
         Share
       </button>
       <span className="mx-1 h-5 w-px bg-border" aria-hidden />
+      <RunCritiqueButton onRun={onRunCritique} onAnnounce={onAnnounce} className={BTN} />
+      <button
+        type="button"
+        data-testid="critic-settings-open"
+        className={`${BTN} px-2`}
+        onClick={onOpenSettings}
+        aria-haspopup="dialog"
+        aria-label="Critic settings"
+        title="Critic settings"
+      >
+        <Settings size={15} aria-hidden />
+      </button>
+      <span className="mx-1 h-5 w-px bg-border" aria-hidden />
       <button type="button" data-testid="topbar-custom" className={BTN} onClick={onNewCustom} aria-haspopup="dialog">
         <Plus size={15} aria-hidden />
         Custom component
@@ -134,7 +150,6 @@ export function TopBarActions({ onNewCustom }: { onNewCustom: () => void }) {
         Export JSON
       </button>
       <input ref={fileRef} data-testid="topbar-import-input" type="file" accept="application/json,.json" className="hidden" onChange={onImport} />
-      <Toast toast={toast} onDismiss={dismiss} />
     </>
   );
 }

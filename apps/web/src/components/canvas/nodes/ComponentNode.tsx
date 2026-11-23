@@ -6,6 +6,7 @@ import { memo } from "react";
 import type { FlowNode, FlowNodeData } from "../../../doc/flowStore";
 import { ROLE_LABELS } from "../../../domain/roles";
 import { DrawingSvg } from "../../../drawing/DrawingSvg";
+import { useIssueFlag } from "../../critique/useIssueFlag";
 import { EditableLabel } from "./EditableLabel";
 import { accentStyle, formatRps, ICONS, visualAccent } from "../visuals";
 
@@ -40,12 +41,14 @@ function ComponentNodeImpl({ id, data }: NodeProps<FlowNode>) {
   const over = utilisation !== null && utilisation > 1;
   // Subtitle: the kind's resolved name, or the role when the label already says it.
   const subtitle = data.label.trim() === data.name && data.role ? ROLE_LABELS[data.role] : data.name;
+  const flag = useIssueFlag("node", id);
 
   return (
     <div
       data-testid="node"
       data-kind={data.kind}
       data-stacked={replicas > 1}
+      data-flag={flag}
       className="wl-node accent-scope"
       style={accentStyle(visualAccent(data.visual))}
     >

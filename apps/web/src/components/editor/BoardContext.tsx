@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import type { Awareness } from "y-protocols/awareness";
 import type { WebsocketProvider } from "y-websocket";
 import type * as Y from "yjs";
+import { createCritiqueStore, type CritiqueStore } from "../../doc/critiqueStore";
 import { createDefsStore, type DefsStore } from "../../doc/defsStore";
 import { createFlowStore, type FlowStore } from "../../doc/flowStore";
 import { createBoardUndoManager, createGestureController, type GestureController } from "../../doc/undo";
@@ -21,6 +22,8 @@ export type Board = {
   store: FlowStore;
   /** The board's valid component definitions; read through useComponentDefs / useComponentDef. */
   defs: DefsStore;
+  /** The board's critique issues, flags and hover; read through the critique hooks. */
+  critiques: CritiqueStore;
   undo: Y.UndoManager | null;
   provider: WebsocketProvider | null;
   awareness: Awareness | null;
@@ -29,8 +32,8 @@ export type Board = {
 const BoardContext = createContext<Board | null>(null);
 
 /**
- * Owns the flow store, defs store + undo manager for one Y.Doc.
- * - The flow and defs stores are safe to create during render: they attach doc
+ * Owns the flow, defs and critique stores + undo manager for one Y.Doc.
+ * - The flow, defs and critique stores are safe to create during render: they attach doc
  *   observers only while they have subscribers, so an abandoned render leaks nothing.
  * - The undo manager registers doc listeners, so it lives in an effect and is
  *   destroyed on unmount / doc change.
@@ -46,11 +49,11 @@ export function BoardProvider({
 }) {
   // Service objects only (never nodes/edges), keyed by doc; lazy init so they are created once per doc.
   const [storeState, setStoreState] = useState(() => createStores(doc));
-  let { store, defs } = storeState;
+  let { store, defs, critiques } = storeState;
   if (storeState.doc !== doc) {
     // Doc changed: replace the stores during render (safe: observers attach lazily on subscribe).
     const next = createStores(doc);
-    ({ store, defs } = next);
+    ({ store, defs, critiques } = next);
     setStoreState(next);
   }
   // Service object only (never nodes/edges); set from the effect that owns it.
@@ -58,6 +61,7 @@ export function BoardProvider({
 
   useEffect(() => () => store.destroy(), [store]);
   useEffect(() => () => defs.destroy(), [defs]);
+  useEffect(() => () => critiques.destroy(), [critiques]);
 
   useEffect(() => {
     const undo = createBoardUndoManager(doc);
@@ -84,6 +88,7 @@ export function BoardProvider({
       doc,
       store,
       defs,
+      critiques,
       undo,
       provider,
       awareness,
@@ -91,13 +96,13 @@ export function BoardProvider({
       beginContinuousGesture: gestures.beginContinuousGesture,
       endContinuousGesture: gestures.endContinuousGesture,
     }),
-    [doc, store, defs, undo, provider, awareness, gestures],
+    [doc, store, defs, critiques, undo, provider, awareness, gestures],
   );
   return <BoardContext.Provider value={board}>{children}</BoardContext.Provider>;
 }
 
 function createStores(doc: Y.Doc) {
-  return { doc, store: createFlowStore(doc), defs: createDefsStore(doc) };
+  return { doc, store: createFlowStore(doc), defs: createDefsStore(doc), critiques: createCritiqueStore(doc) };
 }
 
 export function useBoard(): Board {

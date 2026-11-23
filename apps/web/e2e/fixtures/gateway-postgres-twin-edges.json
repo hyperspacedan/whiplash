@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "fx-gw",
+      "kind": "apiGateway",
+      "role": "gateway",
+      "label": "edge-gateway",
+      "position": {
+        "x": 120,
+        "y": 80
+      },
+      "parentId": null,
+      "rps": 1200,
+      "capacityRps": 5000,
+      "replicas": 2,
+      "notes": "",
+      "size": null
+    },
+    {
+      "id": "fx-db",
+      "kind": "postgres",
+      "role": "database",
+      "label": "main-db",
+      "position": {
+        "x": 120,
+        "y": 260
+      },
+      "parentId": null,
+      "rps": 400,
+      "capacityRps": 1000,
+      "replicas": 1,
+      "notes": "",
+      "size": null
+    }
+  ],
+  "edges": [
+    {
+      "id": "fx-e1",
+      "source": "fx-gw",
+      "target": "fx-db",
+      "kind": "traffic"
+    },
+    {
+      "id": "fx-e2",
+      "source": "fx-gw",
+      "target": "fx-db",
+      "kind": "traffic"
+    }
+  ]
+}

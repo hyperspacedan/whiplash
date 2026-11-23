@@ -1,9 +1,9 @@
 import * as Y from "yjs";
 import { getBoardMaps } from "./board";
-import { IMPORT_ORIGIN, LOCAL_ORIGIN } from "./origins";
+import { FIX_ORIGIN, IMPORT_ORIGIN, LOCAL_ORIGIN } from "./origins";
 
-/** Origins whose changes are undoable. Later phases add FIX_ORIGIN here. */
-export const UNDO_TRACKED_ORIGINS: Set<unknown> = new Set([LOCAL_ORIGIN, IMPORT_ORIGIN]);
+/** Origins whose changes are undoable. RECONCILE_ORIGIN (the critiques map) is deliberately absent. */
+export const UNDO_TRACKED_ORIGINS: Set<unknown> = new Set([LOCAL_ORIGIN, IMPORT_ORIGIN, FIX_ORIGIN]);
 
 export function createBoardUndoManager(doc: Y.Doc): Y.UndoManager {
   const { nodes, edges, componentDefs } = getBoardMaps(doc);

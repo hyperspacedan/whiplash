@@ -17,7 +17,7 @@ import { resolveKind } from "../../domain/kinds";
 import { GROUP_KIND, NOTE_KIND } from "../../domain/topology";
 import { findGroupAt } from "../canvas/groupHit";
 import { useBoard } from "../editor/BoardContext";
-import type { ToastMessage } from "../ui/Toast";
+import { useToast } from "../ui/ToastContext";
 
 /** Approximate rendered sizes, used to centre a new node on the drop point. */
 function footprint(kind: string): { w: number; h: number } {
@@ -65,14 +65,12 @@ export function useDnD() {
   // Per-user UI state (the drag ghost), never board content.
   const [ghost, setGhost] = useState<DragGhost | null>(null);
   const kindRef = useRef<string | null>(null);
-  const [toast, setToast] = useState<ToastMessage | null>(null);
-  const toastId = useRef(0);
-  const dismissToast = useCallback(() => setToast(null), []);
+  const showToast = useToast();
 
   const dropAt = useCallback(
     (kind: string, point: XYPosition) => {
       if (!resolveKind(kind, getDefsMap(doc))) {
-        setToast({ id: ++toastId.current, kind: "error", text: "That component was deleted" });
+        showToast("error", "That component was deleted");
         return null;
       }
       const size = footprint(kind);
@@ -94,7 +92,7 @@ export function useDnD() {
       store.setSelection([id], []);
       return id;
     },
-    [doc, store, getInternalNode, endGesture],
+    [doc, store, getInternalNode, endGesture, showToast],
   );
 
   const onPointerDown = useCallback(
@@ -159,5 +157,5 @@ export function useDnD() {
     [dropAt, screenToFlowPosition],
   );
 
-  return { ghost, onPointerDown, addAtViewportCentre, toast, dismissToast };
+  return { ghost, onPointerDown, addAtViewportCentre };
 }

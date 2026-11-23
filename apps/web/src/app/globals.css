@@ -393,6 +393,44 @@ body {
   }
 }
 
+/* ---------- Critique flags (design §3.2, §4.8) ----------
+ * An outline, so the ring never fights the node's box-shadow (selection, stacked replicas).
+ * The pulse is CSS, not Motion: Motion stays off nodes (spec §4.4). `open` and `hover` share
+ * the animation name so moving between them never replays it; none → flagged plays it once. */
+.react-flow__node .wl-node[data-flag="open"],
+.react-flow__node .wl-node[data-flag="hover"] {
+  outline: 2px solid color-mix(in oklab, var(--danger) 70%, transparent);
+  outline-offset: 2px;
+  animation: wl-flag-pulse 700ms ease-out 1;
+}
+.react-flow__node .wl-node[data-flag="hover"] {
+  outline: 3px solid var(--danger);
+  filter: drop-shadow(0 0 10px color-mix(in oklab, var(--danger) 55%, transparent));
+}
+@keyframes wl-flag-pulse {
+  0% { outline-offset: 10px; outline-color: transparent; }
+  60% { outline-offset: 1px; }
+  100% { outline-offset: 2px; }
+}
+.react-flow__edge g[data-flag="open"] path.wl-edge-path,
+.react-flow__edge g[data-flag="hover"] path.wl-edge-path {
+  stroke: var(--danger);
+}
+.react-flow__edge g[data-flag="open"] .wl-marker,
+.react-flow__edge g[data-flag="hover"] .wl-marker {
+  fill: var(--danger);
+}
+.react-flow__edge g[data-flag="hover"] path.wl-edge-path {
+  stroke-width: 2.5;
+  filter: drop-shadow(0 0 4px color-mix(in oklab, var(--danger) 60%, transparent));
+}
+@media (prefers-reduced-motion: reduce) {
+  .react-flow__node .wl-node[data-flag="open"],
+  .react-flow__node .wl-node[data-flag="hover"] {
+    animation: none;
+  }
+}
+
 @keyframes wl-toast-in {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: none; }
