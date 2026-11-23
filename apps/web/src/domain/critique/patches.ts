@@ -11,7 +11,8 @@ const REF = z.string().regex(/^[a-z][a-z0-9_]{0,15}$/, "ref must match ^[a-z][a-
 /** Node ids from the board, or (for addEdge endpoints) an earlier ref; refs are a subset of ELEMENT_ID. */
 const NODE_ID = ELEMENT_ID;
 const KIND = z.string().min(1).max(100);
-const LABEL = z.string().min(1).max(80);
+export const LABEL_MAX = 80;
+const LABEL = z.string().min(1).max(LABEL_MAX);
 const RPS = z.number().min(0).nullable();
 const REPLICAS = z.number().int().min(1).max(100);
 const NOTES = z.string().max(1000);
@@ -70,6 +71,18 @@ const InsertBetween = z.strictObject({
 /** Spec §5.6 / design §4.7: the only ways the critic may change the board. */
 export const PatchSchema = z.discriminatedUnion("op", [AddNode, AddEdge, RemoveEdge, UpdateNodeData, InsertBetween]);
 export type Patch = z.infer<typeof PatchSchema>;
+
+/** Builds a patch label from `base` + `suffix` that fits LABEL_MAX, cutting `base` (surrogate-safe). */
+export function patchLabel(base: string, suffix = ""): string {
+  const room = LABEL_MAX - suffix.length;
+  let head = base;
+  if (head.length > room) {
+    const code = head.charCodeAt(room - 1);
+    head = head.slice(0, code >= 0xd800 && code <= 0xdbff ? room - 1 : room);
+  }
+  const label = `${head}${suffix}`.trim();
+  return label.length > 0 ? label : "Node";
+}
 
 type Result = { ok: true } | { ok: false; reason: string };
 const fail = (i: number, reason: string): Result => ({ ok: false, reason: `patch ${i}: ${reason}` });

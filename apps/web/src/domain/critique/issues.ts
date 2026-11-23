@@ -153,8 +153,12 @@ export function planReconcile(
       if (issue.status !== "resolved") record(out, issue, { ...issue, status: "resolved" }, now);
       continue;
     }
-    if (!issue.sources.includes("rule")) continue;
     const f = byFp.get(key);
+    if (!issue.sources.includes("rule")) {
+      // Rules are ground truth: a live finding adopts an AI-only issue holding its key.
+      if (f) record(out, issue, { ...issue, sources: unionSources(issue.sources, ["rule"]), status: "open" }, now);
+      continue;
+    }
     if (f) {
       const reopened: CritiqueIssue = { ...issue, status: "open" };
       record(out, issue, isOnly(issue.sources, "rule") ? applyRuleFields(reopened, f) : reopened, now);
@@ -204,12 +208,13 @@ export function planAiRun(
   for (const c of aiIssues) {
     const key = c.fingerprint;
     seen.add(key);
+    const ruleSrc: Source[] = live.has(key) ? ["rule"] : [];
     const old = stored.get(key);
     const base = out.get(key) ?? old;
     if (!base) {
       const created: CritiqueIssue = {
         ...c,
-        sources: unionSources(c.sources, ["ai"]),
+        sources: unionSources(c.sources, ["ai"], ruleSrc),
         status: "open",
         createdBy: { name: by.name, color: by.color },
         createdAt: now,
@@ -218,7 +223,7 @@ export function planAiRun(
       out.set(key, withOptional(withOptional(created, "fix", c.fix), "fixRationale", c.fixRationale));
       continue;
     }
-    const sources = unionSources(base.sources, c.sources, ["ai"]);
+    const sources = unionSources(base.sources, c.sources, ["ai"], ruleSrc);
     const status: CritiqueIssue["status"] =
       base.status === "dismissed"
         ? "dismissed"
@@ -243,7 +248,11 @@ export function planAiRun(
 
   for (const [key, issue] of stored) {
     if (seen.has(key)) continue;
-    if (isOnly(issue.sources, "ai")) {
+    if (live.has(key) && !issue.sources.includes("rule")) {
+      // Never resolve a live structural issue: the rule takes it over (dismissed stays dismissed).
+      const status = issue.status === "dismissed" ? "dismissed" : "open";
+      record(out, issue, { ...issue, sources: ["rule"], status }, now);
+    } else if (isOnly(issue.sources, "ai")) {
       if (issue.status === "open") record(out, issue, { ...issue, status: "resolved" }, now);
     } else if (issue.sources.includes("ai")) {
       record(out, issue, { ...issue, sources: issue.sources.filter((s) => s !== "ai") }, now);

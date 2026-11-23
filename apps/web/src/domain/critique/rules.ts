@@ -1,6 +1,6 @@
 import type { Category, Severity } from "./categories";
 import { fingerprint } from "./fingerprint";
-import type { Patch } from "./patches";
+import { patchLabel, type Patch } from "./patches";
 import type { Role } from "../roles";
 import type { Topology, TopologyEdge, TopologyNode } from "../topology";
 
@@ -52,7 +52,7 @@ function spof(nodes: TopologyNode[], edges: TopologyEdge[]): RuleFinding[] {
     const replica = REPLICA_ROLES.has(n.role);
     const fix: Patch[] = replica
       ? [
-          { op: "addNode", ref: "replica", kind: n.kind, label: `${n.label} replica`, near: n.id },
+          { op: "addNode", ref: "replica", kind: n.kind, label: patchLabel(n.label, " replica"), near: n.id },
           { op: "addEdge", source: n.id, target: "replica", kind: "replication" },
         ]
       : [{ op: "updateNodeData", nodeId: n.id, field: "replicas", value: 2 }];

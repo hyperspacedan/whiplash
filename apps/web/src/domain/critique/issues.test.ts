@@ -216,6 +216,24 @@ describe("planReconcile", () => {
     expect(w.get("security:db")).toMatchObject({ status: "resolved", createdBy: ANA });
   });
 
+  it("adopts an ai-only issue holding a live finding's key (rule unioned, reopened, AI text kept)", () => {
+    for (const status of ["resolved", "open"] as const) {
+      const ai = issue({ sources: ["ai"], status, title: "AI title", detail: "AI detail", createdBy: ANA });
+      const w = planReconcile(store(ai), [finding()], NODES, NOW);
+      expect(w.get("spof:db")).toMatchObject({
+        sources: ["rule", "ai"],
+        status: "open",
+        title: "AI title",
+        detail: "AI detail",
+        createdBy: ANA,
+        updatedAt: NOW,
+      });
+      expect(planReconcile(new Map([...store(ai), ...w]), [finding()], NODES, NOW + 1).size).toBe(0);
+    }
+    const dismissed = issue({ sources: ["ai"], status: "dismissed" });
+    expect(planReconcile(store(dismissed), [finding()], NODES, NOW).size).toBe(0);
+  });
+
   it("leaves ai-only issues alone", () => {
     const ai = issue({ category: "security", sources: ["ai"], status: "open" });
     const resolvedAi = issue({ category: "latency", sources: ["ai"], status: "resolved" });
@@ -287,6 +305,25 @@ describe("planAiRun", () => {
     expect(created).toEqual({ ...c, status: "open", createdBy: ANA, createdAt: NOW, updatedAt: NOW });
     expect("fix" in created).toBe(false);
     expect(CritiqueIssueSchema.safeParse(created).success).toBe(true);
+  });
+
+  it("new key whose finding is live gets the rule source too", () => {
+    const created = planAiRun(new Map(), [candidate()], [finding()], ANA, NOW).get("spof:db")!;
+    expect(created).toMatchObject({ sources: ["rule", "ai"], status: "open", createdBy: ANA });
+  });
+
+  it("existing ai-only issue merged while its finding is live gains the rule source", () => {
+    const ai = issue({ sources: ["ai"], status: "open" });
+    expect(planAiRun(store(ai), [candidate()], [finding()], ANA, NOW).get("spof:db")).toMatchObject({ sources: ["rule", "ai"] });
+  });
+
+  it("replacement never resolves an issue whose finding is live", () => {
+    for (const status of ["open", "resolved"] as const) {
+      const ai = issue({ sources: ["ai"], status });
+      expect(planAiRun(store(ai), [], [finding()], ANA, NOW).get("spof:db")).toMatchObject({ sources: ["rule"], status: "open" });
+    }
+    const both = issue({ sources: ["rule", "ai"], status: "open" });
+    expect(planAiRun(store(both), [], [finding()], ANA, NOW).get("spof:db")).toMatchObject({ sources: ["rule"], status: "open" });
   });
 
   it("re-running the same AI result writes nothing", () => {

@@ -89,6 +89,16 @@ describe("validatePatches (gateway-postgres)", () => {
     for (const fix of fixes) expect(check(fix)).toEqual({ ok: true });
   });
 
+  it("a node with a 100-char label has a SPOF fix that passes PatchSchema and validatePatches", () => {
+    const long = { ...t, nodes: t.nodes.map((n) => (n.id === "fx-db" ? { ...n, label: "L".repeat(100) } : n)) };
+    const spof = runRules(long).find((f) => f.category === "spof")!;
+    expect(spof.fix).toBeDefined();
+    for (const p of spof.fix!) expect(PatchSchema.safeParse(p).success).toBe(true);
+    expect(spof.fix![0]).toMatchObject({ op: "addNode", label: `${"L".repeat(72)} replica` });
+    expect(check(spof.fix!, long)).toEqual({ ok: true });
+    for (const f of runRules(long)) if (f.fix) expect(check(f.fix, long)).toEqual({ ok: true });
+  });
+
   it("rejects insertBetween on a missing edge", () => {
     expect(check([{ op: "insertBetween", edgeId: "nope", kind: "redis", label: "C" }]).ok).toBe(false);
   });
