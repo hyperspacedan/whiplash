@@ -64,11 +64,24 @@ function currentFindings(doc: Y.Doc): { findings: RuleFinding[]; nodeIds: Set<st
   return { findings: runRules(topology), nodeIds: new Set(topology.nodes.map((n) => n.id)) };
 }
 
-/** Design §4.3 live reconciliation: one RECONCILE_ORIGIN transaction, none when nothing changes. */
+/**
+ * Writes `plan` over `stored` plus the §4.2 prune of the merged result, in one transaction.
+ * Deletes are idempotent, so clients pruning concurrently converge.
+ */
+function writeWithPrune(doc: Y.Doc, stored: ReadonlyMap<string, CritiqueIssue>, plan: Map<string, CritiqueIssue>): number {
+  const merged = new Map(stored);
+  for (const [key, issue] of plan) merged.set(key, issue);
+  const pruned = planPrune(merged);
+  for (const key of pruned) plan.delete(key);
+  return writeIssues(doc, plan, pruned.filter((key) => stored.has(key)));
+}
+
+/** Design §4.3 live reconciliation, then the §4.2 prune: one RECONCILE_ORIGIN transaction, none when nothing changes. */
 export function reconcileRules(doc: Y.Doc, now = Date.now()): { findings: RuleFinding[]; writes: number } {
   const { findings, nodeIds } = currentFindings(doc);
-  const plan = planReconcile(readIssues(doc), findings, nodeIds, now);
-  return { findings, writes: writeIssues(doc, plan) };
+  const stored = readIssues(doc);
+  const plan = planReconcile(stored, findings, nodeIds, now);
+  return { findings, writes: writeWithPrune(doc, stored, plan) };
 }
 
 /**
@@ -78,12 +91,7 @@ export function reconcileRules(doc: Y.Doc, now = Date.now()): { findings: RuleFi
 export function applyAiRun(doc: Y.Doc, aiIssues: IssueCandidate[], by: IssueAuthor, now = Date.now()): number {
   const { findings } = currentFindings(doc);
   const stored = readIssues(doc);
-  const plan = planAiRun(stored, aiIssues, findings, by, now);
-  const merged = new Map(stored);
-  for (const [key, issue] of plan) merged.set(key, issue);
-  const pruned = planPrune(merged);
-  for (const key of pruned) plan.delete(key);
-  return writeIssues(doc, plan, pruned.filter((key) => stored.has(key)));
+  return writeWithPrune(doc, stored, planAiRun(stored, aiIssues, findings, by, now));
 }
 
 /** A user's status change (dismiss, reopen) or the post-fix resolve. No-op for unknown keys or same status. */

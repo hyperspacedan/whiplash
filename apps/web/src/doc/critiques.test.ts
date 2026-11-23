@@ -155,6 +155,32 @@ describe("critiques map", () => {
     expect(critiques.has("spof:n0")).toBe(false);
   });
 
+  it("reconcileRules alone prunes the oldest resolved issues past the cap, never open ones", () => {
+    const doc = fixtureDoc();
+    const { critiques } = getBoardMaps(doc);
+    const openFps: string[] = [];
+    doc.transact(() => {
+      for (let i = 0; i < 210; i++) {
+        const fp = `spof:n${i}`;
+        critiques.set(fp, issue({ fingerprint: fp, nodeIds: [`n${i}`], status: "resolved", updatedAt: i }));
+      }
+      // AI-only open issues on live nodes stay open through a reconcile; they are older than all of the above.
+      for (const cat of ["observability", "security", "latency"] as const) {
+        const fp = `${cat}:fx-gw`;
+        openFps.push(fp);
+        critiques.set(fp, issue({ fingerprint: fp, category: cat, nodeIds: ["fx-gw"], updatedAt: 0, createdAt: 0 }));
+      }
+    });
+    const { writes } = reconcileRules(doc, 1000);
+    // 210 resolved + 3 open AI + 2 new rule issues = 215 → the 15 oldest resolved go.
+    expect(critiques.size).toBe(200);
+    expect(writes).toBe(2 + 15);
+    for (let i = 0; i < 15; i++) expect(critiques.has(`spof:n${i}`)).toBe(false);
+    expect(critiques.has("spof:n15")).toBe(true);
+    for (const fp of [...openFps, SPOF, UNBOUNDED]) expect(readIssues(doc).get(fp)!.status).toBe("open");
+    expect(reconcileRules(doc, 1001).writes).toBe(0);
+  });
+
   it("setIssueStatus dismiss survives reconcile", () => {
     const doc = fixtureDoc();
     reconcileRules(doc, 10);
