@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { AiCritiqueSchema, aiCritiqueJsonSchema } from "../domain/critique/aiSchema";
+import { AiCritiqueSchema, aiCritiqueJsonSchema, parseAiCritique } from "../domain/critique/aiSchema";
 import { CriticError } from "./errors";
 import type { CriticClient, CriticInput } from "./types";
 
@@ -121,6 +121,9 @@ function validate(content: string): Validation {
   }
   const parsed = AiCritiqueSchema.safeParse(json);
   if (parsed.success) return { ok: true, value: parsed.data };
+  // A bad patch only costs its issue's fix (runCritique's guard drops it): no repair turn for that.
+  const lenient = parseAiCritique(json);
+  if (lenient !== null) return { ok: true, value: lenient };
   return { ok: false, repair: repairMessage({ kind: "schema", issues: parsed.error.issues }) };
 }
 

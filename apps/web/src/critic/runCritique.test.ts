@@ -51,6 +51,48 @@ describe("runCritique", () => {
     }
   });
 
+  it("an unknown patch op keeps the response: that issue loses its fix, the others are intact", async () => {
+    const t = gatewayToDb();
+    const client: CriticClient = {
+      provider: "openai",
+      model: "m",
+      complete: async () => ({
+        issues: [
+          {
+            category: "security",
+            severity: "high",
+            title: "Open gateway",
+            detail: "d",
+            nodeIds: ["gw"],
+            edgeIds: [],
+            fix: [{ op: "deleteEverything" }],
+            fixRationale: "nuke it",
+          },
+          {
+            category: "unbounded_traffic",
+            severity: "high",
+            title: "AI title",
+            detail: "d",
+            nodeIds: ["gw", "db"],
+            edgeIds: ["e1"],
+            fix: [{ op: "insertBetween", edgeId: "e1", kind: "redis", label: "Cache" }],
+            fixRationale: "cache",
+          },
+        ],
+      }),
+    };
+    const r = await runCritique(t, client);
+    const sec = r.issues.find((c) => c.fingerprint === "security:gw")!;
+    expect(sec.title).toBe("Open gateway");
+    expect(sec.fix).toBeUndefined();
+    expect(sec.fixRationale).toBeUndefined();
+    const ut = r.issues.find((c) => c.category === "unbounded_traffic")!;
+    expect(ut.sources).toEqual(["rule", "ai"]);
+    expect(ut.title).toBe("AI title");
+    expect(ut.fix).toEqual([{ op: "insertBetween", edgeId: "e1", kind: "redis", label: "Cache" }]);
+    expect(r.issues.find((c) => c.category === "spof")?.sources).toEqual(["rule"]);
+  });
+
   it("passes the prompt and view to the client, and maps unknown client errors without leaking them", async () => {
     const t = gatewayToDb();
     let seen: Parameters<CriticClient["complete"]>[0] | undefined;

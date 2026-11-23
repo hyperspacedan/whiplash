@@ -51,21 +51,43 @@ const WireInsertBetween = z.strictObject({
 const WirePatch = z.union([WireAddNode, WireAddEdge, WireRemoveEdge, WireUpdateNodeData, WireInsertBetween]);
 type WirePatch = z.infer<typeof WirePatch>;
 
-export const AiCritiqueSchema = z.strictObject({
-  issues: z.array(
-    z.strictObject({
-      category: z.enum(CATEGORIES),
-      severity: z.enum(SEVERITIES),
-      title: z.string(),
-      detail: z.string(),
-      nodeIds: z.array(z.string()),
-      edgeIds: z.array(z.string()),
-      fix: z.array(WirePatch).nullable(),
-      fixRationale: z.string().nullable(),
-    }),
-  ),
-});
+/** The response shape around a given `fix` schema (strict for the JSON Schema, lenient for parsing). */
+function aiCritiqueShape<F extends z.ZodType>(fix: F) {
+  return z.strictObject({
+    issues: z.array(
+      z.strictObject({
+        category: z.enum(CATEGORIES),
+        severity: z.enum(SEVERITIES),
+        title: z.string(),
+        detail: z.string(),
+        nodeIds: z.array(z.string()),
+        edgeIds: z.array(z.string()),
+        fix,
+        fixRationale: z.string().nullable(),
+      }),
+    ),
+  });
+}
+
+/** The strict wire schema: the JSON Schema sent to providers, and the first parse. */
+export const AiCritiqueSchema = aiCritiqueShape(z.array(WirePatch).nullable());
 export type AiCritique = z.infer<typeof AiCritiqueSchema>;
+
+/*
+ * Plan Review Focus 1: a bad patch removes that issue's fix, never the whole response. When the
+ * strict parse fails, this pass accepts any fix array; guardAiCritique then drops each fix whose
+ * patches fail WirePatch, PatchSchema or validatePatches.
+ */
+const LenientAiCritiqueSchema = aiCritiqueShape(z.array(z.unknown()).nullable());
+export type LenientAiCritique = z.infer<typeof LenientAiCritiqueSchema>;
+
+/** The strict parse if it passes, else the lenient one, else null (`invalid_response`). */
+export function parseAiCritique(raw: unknown): LenientAiCritique | null {
+  const strict = AiCritiqueSchema.safeParse(raw);
+  if (strict.success) return strict.data;
+  const lenient = LenientAiCritiqueSchema.safeParse(raw);
+  return lenient.success ? lenient.data : null;
+}
 
 export function aiCritiqueJsonSchema(): Record<string, unknown> {
   return z.toJSONSchema(AiCritiqueSchema) as Record<string, unknown>;
@@ -85,12 +107,17 @@ function fromWire(p: WirePatch): unknown {
   return out;
 }
 
-/** The fix if every patch passes PatchSchema and the whole list passes validatePatches; else undefined. */
-function guardFix(wire: WirePatch[] | null, topology: Topology): Patch[] | undefined {
+/**
+ * The fix if every patch passes the wire schema and PatchSchema and the whole list passes
+ * validatePatches; else undefined.
+ */
+function guardFix(wire: readonly unknown[] | null, topology: Topology): Patch[] | undefined {
   if (wire === null || wire.length === 0) return undefined;
   const patches: Patch[] = [];
-  for (const w of wire) {
-    const r = PatchSchema.safeParse(fromWire(w));
+  for (const raw of wire) {
+    const w = WirePatch.safeParse(raw);
+    if (!w.success) return undefined;
+    const r = PatchSchema.safeParse(fromWire(w.data));
     if (!r.success) return undefined;
     patches.push(r.data);
   }
@@ -102,7 +129,7 @@ function guardFix(wire: WirePatch[] | null, topology: Topology): Patch[] | undef
  * (capped at IDS_MAX), issues left with no ids dropped, invalid or stale fixes dropped whole (the
  * issue stays), text truncated, fingerprints de-duplicated (first wins), at most MAX_AI_ISSUES kept.
  */
-export function guardAiCritique(raw: AiCritique, topology: Topology): IssueCandidate[] {
+export function guardAiCritique(raw: LenientAiCritique, topology: Topology): IssueCandidate[] {
   const nodeIds = new Set(topology.nodes.map((n) => n.id));
   const edgeById = new Map(topology.edges.map((e) => [e.id, e]));
   const out: IssueCandidate[] = [];

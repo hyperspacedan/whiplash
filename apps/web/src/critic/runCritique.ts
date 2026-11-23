@@ -1,4 +1,4 @@
-import { AiCritiqueSchema, guardAiCritique } from "../domain/critique/aiSchema";
+import { guardAiCritique, parseAiCritique } from "../domain/critique/aiSchema";
 import { toAiView } from "../domain/critique/aiView";
 import { IDS_MAX, truncateIssueText, unionSources, type IssueCandidate } from "../domain/critique/issues";
 import { MAX_PATCHES } from "../domain/critique/patches";
@@ -79,9 +79,10 @@ export async function runCritique(
   } catch (e) {
     throw toCriticError(e);
   }
-  const parsed = AiCritiqueSchema.safeParse(raw);
-  if (!parsed.success) throw new CriticError("invalid_response");
-  const ai = guardAiCritique(parsed.data, topology);
+  // Strict first, then lenient: a bad patch costs only its issue's fix (plan Review Focus 1).
+  const parsed = parseAiCritique(raw);
+  if (parsed === null) throw new CriticError("invalid_response");
+  const ai = guardAiCritique(parsed, topology);
 
   const aiByFp = new Map(ai.map((c) => [c.fingerprint, c]));
   const ruleFps = new Set(rules.map((c) => c.fingerprint));

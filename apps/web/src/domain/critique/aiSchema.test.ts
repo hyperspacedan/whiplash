@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { runCritique } from "../../critic/runCritique";
 import type { CriticClient } from "../../critic/types";
-import { AiCritiqueSchema, aiCritiqueJsonSchema, guardAiCritique, type AiCritique } from "./aiSchema";
+import { AiCritiqueSchema, aiCritiqueJsonSchema, guardAiCritique, parseAiCritique, type AiCritique } from "./aiSchema";
 import { DETAIL_MAX, IDS_MAX, TITLE_MAX } from "./issues";
 import { gatewayToDb, topo } from "./testing";
 
@@ -174,12 +174,55 @@ describe("guardAiCritique", () => {
     expect(capped).toHaveLength(50);
     expect(capped[49].title).toBe("n49");
 
-    // An op outside the enum fails the raw safeParse → the whole response is invalid_response.
+    // An op outside the enum fails the strict parse; the lenient pass keeps the response and only
+    // that issue loses its fix (plan Review Focus 1).
     const client: CriticClient = {
       provider: "mock",
       model: "m",
-      complete: async () => ({ issues: [...head, issue({ fix: [{ op: "explode", edgeId: "e1" } as never] })] }),
+      complete: async () => ({
+        issues: [...head, issue({ category: "latency", nodeIds: ["db"], fix: [{ op: "explode", edgeId: "e1" } as never], fixRationale: "boom" })],
+      }),
     };
-    await expect(runCritique(t, client)).rejects.toMatchObject({ code: "invalid_response" });
+    const r = await runCritique(t, client);
+    const exploded = r.issues.find((c) => c.fingerprint === "latency:db")!;
+    expect(exploded).toBeDefined();
+    expect(exploded.fix).toBeUndefined();
+    expect(exploded.fixRationale).toBeUndefined();
+    const merged = r.issues.find((c) => c.fingerprint === "unbounded_traffic:db,gw")!;
+    expect(merged.sources).toEqual(["rule", "ai"]);
+    expect(merged.fix).toEqual([insert]);
+    expect(r.issues.some((c) => c.category === "data_consistency")).toBe(true);
+  });
+});
+
+describe("parseAiCritique", () => {
+  it("returns the strict parse when it passes", () => {
+    const raw = { issues: [issue({ fix: [{ op: "removeEdge", edgeId: "e1" }], fixRationale: "r" })] };
+    expect(parseAiCritique(raw)).toEqual(raw);
+  });
+
+  it("falls back to a lenient parse when only a fix is off-schema; guard nulls that fix and keeps the rest", () => {
+    const good = { op: "updateNodeData", field: "replicas", nodeId: "db", value: 2 };
+    const raw = {
+      issues: [
+        issue({ category: "security", nodeIds: ["gw"], fix: [{ op: "deleteEverything" }] as never, fixRationale: "why" }),
+        issue({ category: "latency", nodeIds: ["db"], fix: [good] as never, fixRationale: "scale" }),
+      ],
+    };
+    expect(AiCritiqueSchema.safeParse(raw).success).toBe(false);
+    const parsed = parseAiCritique(raw);
+    expect(parsed).not.toBeNull();
+    const out = guardAiCritique(parsed!, gatewayToDb());
+    expect(out.map((c) => c.fingerprint)).toEqual(["security:gw", "latency:db"]);
+    expect(out[0].fix).toBeUndefined();
+    expect(out[0].fixRationale).toBeUndefined();
+    expect(out[1].fix).toEqual([good]);
+    expect(out[1].fixRationale).toBe("scale");
+  });
+
+  it("is null when the lenient parse fails too", () => {
+    for (const bad of [null, "x", { issues: "x" }, { issues: [{ ...issue(), extra: 1 }] }, { issues: [issue({ category: "nope" as never })] }]) {
+      expect(parseAiCritique(bad)).toBeNull();
+    }
   });
 });

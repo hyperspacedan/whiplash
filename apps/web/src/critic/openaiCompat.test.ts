@@ -104,6 +104,27 @@ describe("createOpenAiCompatClient", () => {
     expect(msgs[3].content.split("\n").filter((l) => l.startsWith("- ")).length).toBeLessThanOrEqual(3);
   });
 
+  it("an unknown patch op passes the lenient parse with no repair turn", async () => {
+    const answer = {
+      issues: [
+        {
+          category: "security",
+          severity: "high",
+          title: "t",
+          detail: "d",
+          nodeIds: ["gw"],
+          edgeIds: [],
+          fix: [{ op: "deleteEverything" }],
+          fixRationale: "r",
+        },
+      ],
+    };
+    const { fetch, calls } = stubFetch([completion(answer)]);
+    const client = createOpenAiCompatClient({ baseUrl: "https://x.test/v1", model: "m", fetch });
+    await expect(client.complete(INPUT, signal())).resolves.toEqual(answer);
+    expect(calls).toHaveLength(1);
+  });
+
   it("repairs non-JSON output and succeeds on the repair turn", async () => {
     const { fetch, calls } = stubFetch([completion("not json {"), completion(VALID)]);
     const client = createOpenAiCompatClient({ baseUrl: "https://x.test/v1", model: "m", fetch });
