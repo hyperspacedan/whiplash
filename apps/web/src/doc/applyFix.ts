@@ -71,6 +71,7 @@ export function applyFix(
           const id = add(p.kind, p.label, { position: placeNode(topology, near ? near.position : ORIGIN, parentId), parentId });
           refs.set(p.ref, id);
           for (const [field, value] of Object.entries(p.data ?? {})) {
+            // Safe: PatchSchema's strict `data` object only admits rps, capacityRps, replicas and notes.
             if (value !== undefined) updateNodeData(doc, id, field as keyof NonNullable<typeof p.data>, value, FIX_ORIGIN);
           }
           topology = docToTopology(doc);

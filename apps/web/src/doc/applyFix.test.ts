@@ -77,7 +77,7 @@ describe("applyFix", () => {
     const [n] = mustOk(applyFix(doc, [{ op: "insertBetween", edgeId: "e1", kind: "redis", label: "Mid" }], createGestureController(null)));
     const node = docToTopology(doc).nodes.find((x) => x.id === n)!;
     expect(node.parentId).toBe(g);
-    expect(node.position.x).toBe(220); // midpoint x 0 + 220, in the group's space
+    expect(node.position).toEqual({ x: 220, y: 100 }); // midpoint (0,100) + 220 px right, in the group's space
     expect(edgeTriples(doc)).toEqual([`${a}>${n}:replication`, `${n}>${b}:replication`].sort());
   });
 
