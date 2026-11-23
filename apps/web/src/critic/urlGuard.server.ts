@@ -66,15 +66,21 @@ function ip6Groups(s: string): number[] | null {
 }
 
 function blockedV6(g: number[]): boolean {
-  const zeroUpTo = (k: number) => g.slice(0, k).every((x) => x === 0);
-  // :: and ::1
-  if (zeroUpTo(7) && (g[7] === 0 || g[7] === 1)) return true;
+  const zero = (from: number, to: number) => g.slice(from, to).every((x) => x === 0);
+  const low32 = ((g[6] << 16) | g[7]) >>> 0;
+  if (zero(0, 7) && (g[7] === 0 || g[7] === 1)) return true; // :: and ::1
   if ((g[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
   if ((g[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((g[0] & 0xffc0) === 0xfec0) return true; // fec0::/10 site-local (deprecated)
   if ((g[0] & 0xff00) === 0xff00) return true; // ff00::/8 multicast
-  const embedded = ((g[6] << 16) | g[7]) >>> 0;
-  if (zeroUpTo(5) && g[5] === 0xffff) return blockedV4(embedded); // ::ffff:a.b.c.d
-  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return blockedV4(embedded); // NAT64
+  if (zero(0, 6)) return blockedV4(low32); // ::a.b.c.d IPv4-compatible (deprecated)
+  if (zero(0, 5) && g[5] === 0xffff) return blockedV4(low32); // ::ffff:a.b.c.d IPv4-mapped
+  if (zero(0, 4) && g[4] === 0xffff && g[5] === 0) return blockedV4(low32); // ::ffff:0:a.b.c.d IPv4-translated
+  if (g[0] === 0x64 && g[1] === 0xff9b && zero(2, 6)) return blockedV4(low32); // 64:ff9b::/96 NAT64
+  // 64:ff9b:1::/48 local-use NAT64 (RFC 8215) is never globally routed, and where the IPv4 address
+  // sits depends on the operator's prefix length (/48 to /96, RFC 6052), so the whole /48 is blocked.
+  if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1) return true;
+  if (g[0] === 0x2002) return blockedV4(((g[1] << 16) | g[2]) >>> 0); // 2002::/16 6to4, IPv4 in bits 16–47
   return false;
 }
 
@@ -100,6 +106,11 @@ export function assertAllowedBaseUrl(raw: string): URL {
   }
   if (url.protocol !== "https:") throw new CriticError("blocked_url");
   if (url.username !== "" || url.password !== "") throw new CriticError("blocked_url");
+  // A query or fragment would corrupt `{base}/chat/completions` joining. An empty `?` or `#`
+  // leaves `search`/`hash` empty, so the raw string is checked too.
+  if (url.search !== "" || url.hash !== "" || raw.includes("?") || raw.includes("#")) {
+    throw new CriticError("blocked_url");
+  }
   // WHATWG URL already lowercases and normalises numeric IPv4 forms (0x7f.1 → 127.0.0.1).
   const host = url.hostname.replace(/\.+$/, "");
   if (host === "" || host === "localhost" || host.endsWith(".localhost")) throw new CriticError("blocked_url");
@@ -141,17 +152,28 @@ export function createGuardedLookup(resolve: Resolver = defaultResolver): Guarde
 
 export const guardedLookup: GuardedLookup = createGuardedLookup();
 
-/** An undici Agent that re-checks every resolved address at connect time. */
+/** A new undici Agent that re-checks every resolved address at connect time. */
 export function createGuardedDispatcher(): Agent {
   return new Agent({ connect: { lookup: guardedLookup as unknown as typeof dns.lookup } });
+}
+
+let sharedDispatcher: Agent | null = null;
+
+/** The process-wide guarded Agent, created on first use, so its connection pool is reused. */
+export function getGuardedDispatcher(): Agent {
+  if (sharedDispatcher === null || sharedDispatcher.closed || sharedDispatcher.destroyed) {
+    sharedDispatcher = createGuardedDispatcher();
+  }
+  return sharedDispatcher;
 }
 
 /**
  * `fetch` and `init` for a server-side OpenAI-compatible client talking to a user-supplied URL:
  * undici's own fetch (npm undici's Agent with Node's global fetch risks a version mismatch), the
- * guarded dispatcher, and `redirect: 'error'` so a 3xx can't bounce the request elsewhere.
+ * shared guarded dispatcher, and `redirect: 'manual'`. Manual mode hands back the real 3xx
+ * Response without following it, and the client maps any 3xx to `blocked_url`.
  */
 export function createGuardedFetchOptions(): { fetch: typeof fetch; init: RequestInit } {
-  const init = { dispatcher: createGuardedDispatcher(), redirect: "error" } as unknown as RequestInit;
+  const init = { dispatcher: getGuardedDispatcher(), redirect: "manual" } as unknown as RequestInit;
   return { fetch: undiciFetch as unknown as typeof fetch, init };
 }

@@ -1,5 +1,7 @@
 import type { LookupAddress } from "node:dns";
-import { Agent } from "undici";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { Agent, fetch as undiciFetch } from "undici";
 import { describe, expect, it } from "vitest";
 import { CriticError } from "./errors";
 import { createOpenAiCompatClient } from "./openaiCompat";
@@ -8,6 +10,7 @@ import {
   createGuardedDispatcher,
   createGuardedFetchOptions,
   createGuardedLookup,
+  getGuardedDispatcher,
   isBlockedAddress,
 } from "./urlGuard.server";
 
@@ -70,7 +73,19 @@ describe("isBlockedAddress", () => {
     // IPv6 exact
     ["::", true],
     ["::1", true],
-    ["::2", false],
+    // ::a.b.c.d IPv4-compatible (deprecated) → embedded IPv4 ([::127.0.0.1] normalises to [::7f00:1])
+    ["::2", true], // 0.0.0.2, in 0/8
+    ["::127.0.0.1", true],
+    ["::7f00:1", true],
+    ["::a00:1", true],
+    ["::169.254.169.254", true],
+    ["::8.8.8.8", false],
+    ["::808:808", false],
+    // ::ffff:0:a.b.c.d IPv4-translated → embedded IPv4
+    ["::ffff:0:10.0.0.1", true],
+    ["::ffff:0:a00:1", true],
+    ["::ffff:0:127.0.0.1", true],
+    ["::ffff:0:8.8.8.8", false],
     // fc00::/7
     ["fbff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false],
     ["fc00::", true],
@@ -81,9 +96,11 @@ describe("isBlockedAddress", () => {
     ["fe80::", true],
     ["FE80::1%eth0", true],
     ["febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true],
-    ["fec0::", false],
+    // fec0::/10 site-local (deprecated)
+    ["fec0::", true],
+    ["fec0::1", true],
+    ["feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true],
     // ff00::/8
-    ["feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false],
     ["ff00::", true],
     ["ff02::1", true],
     // ::ffff:a.b.c.d (dotted and hex forms) → embedded IPv4
@@ -96,6 +113,20 @@ describe("isBlockedAddress", () => {
     ["64:ff9b::169.254.169.254", true],
     ["64:ff9b::a9fe:a9fe", true],
     ["64:ff9b::8.8.8.8", false],
+    ["64:ff9b:0:1::a00:1", false], // outside both NAT64 prefixes: no embedded check applies
+    // 64:ff9b:1::/48 local-use NAT64: blocked outright
+    ["64:ff9b:1::", true],
+    ["64:ff9b:1::808:808", true],
+    ["64:ff9b:1:ffff:ffff:ffff:ffff:ffff", true],
+    ["64:ff9b:2::", false],
+    // 2002::/16 6to4 → IPv4 in bits 16–47
+    ["2002:a00:1::", true], // 10.0.0.1
+    ["2002:7f00:1::1", true], // 127.0.0.1
+    ["2002:a9fe:a9fe::", true], // 169.254.169.254
+    ["2002:c0a8:101:1::1", true], // 192.168.1.1
+    ["2002:808:808::1", false], // 8.8.8.8
+    ["2001:ffff::", false],
+    ["2003::", false],
     // public v6
     ["2606:4700::6810:1", false],
     ["2001:4860:4860::8888", false],
@@ -119,7 +150,18 @@ describe("assertAllowedBaseUrl", () => {
     "https://127.0.0.1",
     "https://[::1]",
     "https://[::ffff:10.0.0.1]",
+    "https://[::127.0.0.1]",
+    "https://[::ffff:0:10.0.0.1]",
+    "https://[2002:a9fe:a9fe::1]",
+    "https://[64:ff9b:1::1]",
+    "https://[fec0::1]",
     "https://169.254.169.254",
+    // a query or fragment, even an empty one, would corrupt the endpoint join
+    "https://api.openai.com/v1?x=1",
+    "https://api.openai.com/v1?",
+    "https://api.openai.com/v1#frag",
+    "https://api.openai.com/v1#",
+    "https://api.openai.com/v1/?x=1#y",
     "https://0x7f.1",
     "https://10.1",
     "ftp://example.com",
@@ -206,10 +248,19 @@ describe("guarded dispatcher and fetch options", () => {
     await d.close();
   });
 
-  it("a 302 response is not followed: the client passes redirect: 'error' and the dispatcher in init", async () => {
+  it("getGuardedDispatcher is one lazily created Agent: two calls return the same dispatcher", () => {
+    const a = getGuardedDispatcher();
+    expect(a).toBeInstanceOf(Agent);
+    expect(getGuardedDispatcher()).toBe(a);
+    const x = createGuardedFetchOptions().init as { dispatcher?: unknown };
+    const y = createGuardedFetchOptions().init as { dispatcher?: unknown };
+    expect(x.dispatcher).toBe(a);
+    expect(y.dispatcher).toBe(a);
+  });
+
+  it("the client passes redirect: 'manual' and the shared dispatcher in init", async () => {
     const opts = createGuardedFetchOptions();
-    expect(opts.init.redirect).toBe("error");
-    expect((opts.init as { dispatcher?: unknown }).dispatcher).toBeInstanceOf(Agent);
+    expect(opts.init.redirect).toBe("manual");
     expect(typeof opts.fetch).toBe("function");
 
     const seen: RequestInit[] = [];
@@ -219,9 +270,34 @@ describe("guarded dispatcher and fetch options", () => {
     }) as typeof globalThis.fetch;
     const client = createOpenAiCompatClient({ baseUrl: "https://api.example.com/v1", model: "m", fetch, init: opts.init });
     await client.complete({ system: "s", user: "u", view: {} as never }, new AbortController().signal);
-    expect(seen[0].redirect).toBe("error");
-    expect((seen[0] as { dispatcher?: unknown }).dispatcher).toBe((opts.init as { dispatcher?: unknown }).dispatcher);
-    await ((opts.init as { dispatcher: Agent }).dispatcher).close();
+    expect(seen[0].redirect).toBe("manual");
+    expect((seen[0] as { dispatcher?: unknown }).dispatcher).toBe(getGuardedDispatcher());
+  });
+
+  it("a 302 response is not followed: real undici with redirect 'manual' hands back the 302, mapped to blocked_url in one request", async () => {
+    let hits = 0;
+    const srv = http.createServer((_q, r) => {
+      hits++;
+      r.writeHead(302, { location: "http://169.254.169.254/latest/meta-data/" });
+      r.end();
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+    try {
+      const port = (srv.address() as AddressInfo).port;
+      // Plain undici fetch (no guarded dispatcher: the test server is on loopback) with the guard's init mode.
+      const client = createOpenAiCompatClient({
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        model: "m",
+        fetch: undiciFetch as unknown as typeof fetch,
+        init: { redirect: createGuardedFetchOptions().init.redirect },
+      });
+      await expect(client.complete({ system: "s", user: "u", view: {} as never }, new AbortController().signal)).rejects.toMatchObject({
+        code: "blocked_url",
+      });
+      expect(hits).toBe(1);
+    } finally {
+      srv.close();
+    }
   });
 
   it("undici's fetch through the guarded dispatcher refuses a host resolving to loopback at connect time", async () => {
@@ -232,6 +308,5 @@ describe("guarded dispatcher and fetch options", () => {
     await expect(client.complete({ system: "s", user: "u", view: {} as never }, new AbortController().signal)).rejects.toMatchObject({
       code: "blocked_url",
     });
-    await ((opts.init as { dispatcher: Agent }).dispatcher).close();
   });
 });

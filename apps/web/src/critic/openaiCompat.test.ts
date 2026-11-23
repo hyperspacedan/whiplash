@@ -126,6 +126,21 @@ describe("createOpenAiCompatClient", () => {
     expect(await code(mk(new DOMException("a", "AbortError")).complete(INPUT, signal()))).toBe("timed_out");
   });
 
+  it("a 3xx response (redirect: 'manual') → blocked_url, in one call: never retried or followed", async () => {
+    for (const status of [301, 302, 303, 307, 308]) {
+      const { fetch, calls } = stubFetch([
+        new Response(null, { status, headers: { location: "https://169.254.169.254/latest/meta-data/" } }),
+      ]);
+      const client = createOpenAiCompatClient({ baseUrl: "https://x.test/v1", model: "m", fetch });
+      expect(await code(client.complete(INPUT, signal()))).toBe("blocked_url");
+      expect(calls).toHaveLength(1);
+      expect(calls[0].url).toBe("https://x.test/v1/chat/completions");
+    }
+    const ping = stubFetch([new Response(null, { status: 302, headers: { location: "https://elsewhere.test/" } })]);
+    expect(await code(pingOpenAiCompat({ baseUrl: "https://x.test/v1", model: "m", fetch: ping.fetch }))).toBe("blocked_url");
+    expect(ping.calls).toHaveLength(1);
+  });
+
   it("surfaces a CriticError carried as a fetch TypeError's cause (the guarded lookup)", async () => {
     const err = new TypeError("fetch failed", { cause: new CriticError("blocked_url") });
     const client = createOpenAiCompatClient({ baseUrl: "https://x.test/v1", model: "m", fetch: stubFetch([err]).fetch });

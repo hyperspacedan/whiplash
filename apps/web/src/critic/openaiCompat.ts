@@ -6,7 +6,8 @@ import type { CriticClient, CriticInput } from "./types";
 /*
  * Design §4.6 "OpenAI-compatible". Isomorphic: no Node imports, so the browser-direct path
  * (localhost models) runs this unchanged with `window.fetch`. Server-side the caller injects
- * undici's `fetch` and `init = { dispatcher, redirect: 'error' }` from urlGuard.server.
+ * undici's `fetch` and `init = { dispatcher, redirect: 'manual' }` from urlGuard.server; any 3xx
+ * then maps to `blocked_url`.
  */
 
 export type OpenAiCompatOptions = {
@@ -14,7 +15,7 @@ export type OpenAiCompatOptions = {
   model: string;
   apiKey?: string;
   fetch: typeof fetch;
-  /** Spread into every request (server: the guarded dispatcher and `redirect: 'error'`). */
+  /** Spread into every request (server: the guarded dispatcher and `redirect: 'manual'`). */
   init?: RequestInit;
 };
 
@@ -56,6 +57,8 @@ function retryAfter(res: Response): number | undefined {
 
 /** A non-ok status → a fixed-copy CriticError. The upstream body is never read into it. */
 function statusError(res: Response): CriticError {
+  // The server fetches with `redirect: 'manual'`, so a 3xx arrives here and is never followed.
+  if (res.status >= 300 && res.status < 400) return new CriticError("blocked_url");
   if (res.status === 401 || res.status === 403) return new CriticError("unauthorized");
   if (res.status === 429) return new CriticError("rate_limited", retryAfter(res));
   if (res.status === 400 || res.status === 404 || res.status === 422) return new CriticError("bad_request");
