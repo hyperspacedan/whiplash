@@ -10,7 +10,6 @@ import { useComponentDefs } from "../../hooks/useComponentDefs";
 import { ROLE_LABELS, ROLES } from "../../domain/roles";
 import { GROUP_KIND, NOTE_KIND } from "../../domain/topology";
 import { accentStyle, getKindVisual } from "../canvas/visuals";
-import { Toast } from "../ui/Toast";
 import { CustomSection, ITEM_CLASS, type ItemHandlers } from "./CustomSection";
 import { useDnD, type DragGhost } from "./useDnD";
 
@@ -102,7 +101,7 @@ type PaletteProps = { onNewCustom: () => void; onEditDef: (defId: string) => voi
 export function Palette({ onNewCustom, onEditDef }: PaletteProps) {
   const [query, setQuery] = useState("");
   const deferred = useDeferredValue(query);
-  const { ghost, onPointerDown, addAtViewportCentre, toast, dismissToast } = useDnD();
+  const { ghost, onPointerDown, addAtViewportCentre } = useDnD();
   const defs = useComponentDefs();
 
   const handlers = (kind: string): ItemHandlers => ({
@@ -182,7 +181,6 @@ export function Palette({ onNewCustom, onEditDef }: PaletteProps) {
         Drag onto the canvas, or press Enter
       </p>
       {ghost ? <Ghost ghost={ghost} defs={defs} /> : null}
-      <Toast toast={toast} onDismiss={dismissToast} />
     </aside>
   );
 }

@@ -4,6 +4,8 @@ import { ReactFlowProvider } from "@xyflow/react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Canvas } from "../canvas/Canvas";
 import { CritiquePanel } from "../critique/CritiquePanel";
+import { SettingsDialog } from "../critique/SettingsDialog";
+import { ToastProvider } from "../ui/ToastContext";
 import { useReconciler } from "../critique/useReconciler";
 import { CustomComponentDialog } from "../custom/CustomComponentDialog";
 import { Inspector } from "../inspector/Inspector";
@@ -92,10 +94,20 @@ function Shell() {
   const openNewCustom = useCallback(() => setCustomDialog({ defId: null }), []);
   const editCustom = useCallback((defId: string) => setCustomDialog({ defId }), []);
   const closeCustom = useCallback(() => setCustomDialog(null), []);
+  // Per-user UI state: the critic settings dialog and the last run's live-region text.
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const openSettings = useCallback(() => setSettingsOpen(true), []);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const [announcement, setAnnouncement] = useState("");
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-background text-foreground">
       <TopBarFrame>
-        <TopBarActions onNewCustom={openNewCustom} onRunCritique={runCritique} />
+        <TopBarActions
+          onNewCustom={openNewCustom}
+          onRunCritique={runCritique}
+          onAnnounce={setAnnouncement}
+          onOpenSettings={openSettings}
+        />
       </TopBarFrame>
       <div className="flex min-h-0 flex-1">
         <Palette onNewCustom={openNewCustom} onEditDef={editCustom} />
@@ -106,10 +118,11 @@ function Shell() {
           <section data-testid="inspector" aria-label="Inspector" className="max-h-[50%] flex-none overflow-y-auto">
             <Inspector onEditDef={editCustom} />
           </section>
-          <CritiquePanel ref={panelScroll} onReconcile={reconcileNow} />
+          <CritiquePanel ref={panelScroll} onReconcile={reconcileNow} announcement={announcement} />
         </aside>
       </div>
       <CustomComponentDialog open={customDialog !== null} defId={customDialog?.defId ?? null} onClose={closeCustom} />
+      <SettingsDialog open={settingsOpen} onClose={closeSettings} />
     </div>
   );
 }
@@ -119,7 +132,9 @@ export function Editor() {
   return (
     <ReactFlowProvider>
       <PaletteDragProvider>
-        <Shell />
+        <ToastProvider>
+          <Shell />
+        </ToastProvider>
       </PaletteDragProvider>
     </ReactFlowProvider>
   );

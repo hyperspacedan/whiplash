@@ -27,6 +27,11 @@ async function expectBothRulesOpen(page: Page) {
 
 async function openClosedSection(page: Page) {
   const toggle = page.getByTestId("critique-closed-toggle");
+  await expect(toggle).toBeVisible();
+  // A card leaving the open list stays in flow as an exit ghost; when it unmounts the toggle jumps
+  // up and the freshly opened closed card lands under the resting pointer (a real hover). Click
+  // only once the layout has settled.
+  await expect(page.getByTestId("issue-card-exiting")).toHaveCount(0);
   if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
 }
@@ -144,8 +149,18 @@ test("run critique in rules-only mode refreshes and toasts", async ({ browser })
   try {
     await importGatewayPostgres(a);
     await expectBothRulesOpen(a);
+    // The mock is the server default under e2e: choose Rules only, which never touches the network.
+    let critiqueCalls = 0;
+    a.on("request", (r) => {
+      if (r.url().includes("/api/critique")) critiqueCalls++;
+    });
+    await a.getByTestId("critic-settings-open").click();
+    await a.getByTestId("settings-provider-rules").check();
+    await a.getByTestId("settings-save").click();
+    await expect(a.getByTestId("settings-dialog")).toHaveCount(0);
     await a.getByTestId("run-critique").click();
     await expect(a.getByTestId("toast")).toHaveText("Rules checked: 2 open issues");
+    expect(critiqueCalls).toBe(0);
     await expectBothRulesOpen(a);
   } finally {
     await close();

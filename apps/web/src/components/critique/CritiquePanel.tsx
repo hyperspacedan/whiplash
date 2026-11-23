@@ -3,10 +3,10 @@
 import { useReactFlow } from "@xyflow/react";
 import { ChevronRight } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import { useCallback, useEffect, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useState, type Ref } from "react";
 import { SEVERITIES, type Severity } from "../../domain/critique/categories";
 import type { CritiqueIssue } from "../../domain/critique/issues";
-import { Toast, type ToastMessage } from "../ui/Toast";
+import { useToast } from "../ui/ToastContext";
 import { IssueCard, SEVERITY_DOT, STALE_FIX_TEXT } from "./IssueCard";
 import { useCritiqueIssues } from "./useIssueFlag";
 
@@ -28,21 +28,21 @@ type Props = {
   onReconcile: () => void;
   /** The scroll container (Run critique scrolls it to the top). */
   ref?: Ref<HTMLDivElement>;
+  /** The last run's "N new issues", for the live region. */
+  announcement: string;
 };
 
 /**
  * Design §4.8: the shared critique panel. Open issues grouped by severity, then a collapsed
  * "Resolved & dismissed" section.
  */
-export function CritiquePanel({ onReconcile, ref }: Props) {
+export function CritiquePanel({ onReconcile, ref, announcement }: Props) {
   const issues = useCritiqueIssues();
   const now = useNow();
   const { fitView, getNode } = useReactFlow();
   const [showClosed, setShowClosed] = useState(false);
-  const [toast, setToast] = useState<ToastMessage | null>(null);
-  const toastId = useRef(0);
-  const dismissToast = useCallback(() => setToast(null), []);
-  const onStale = useCallback(() => setToast({ id: ++toastId.current, kind: "error", text: STALE_FIX_TEXT }), []);
+  const toast = useToast();
+  const onStale = useCallback(() => toast("error", STALE_FIX_TEXT), [toast]);
 
   const onShow = useCallback(
     (issue: CritiqueIssue) => {
@@ -130,7 +130,9 @@ export function CritiquePanel({ onReconcile, ref }: Props) {
           </div>
         )}
       </div>
-      <Toast toast={toast} onDismiss={dismissToast} />
+      <p data-testid="critique-announce" role="status" aria-live="polite" className="sr-only">
+        {announcement}
+      </p>
     </section>
   );
 }

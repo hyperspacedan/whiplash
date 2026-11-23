@@ -21,7 +21,8 @@ export default defineConfig({
     {
       command: "npm run start -w apps/web -- -p 3100",
       cwd: repoRoot,
-      env: { WS_URL: "ws://localhost:1334" },
+      // The mock is the server default under test (design §4.4); the delay lets e2e see the spinner.
+      env: { WS_URL: "ws://localhost:1334", CRITIC_PROVIDER: "mock", CRITIC_MOCK_DELAY_MS: "400" },
       url: "http://localhost:3100",
       reuseExistingServer,
     },
