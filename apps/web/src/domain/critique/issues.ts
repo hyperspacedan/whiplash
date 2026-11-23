@@ -239,8 +239,10 @@ export function planAiRun(
       edgeIds: [...new Set([...base.edgeIds, ...c.edgeIds])].slice(0, IDS_MAX),
       status,
     };
-    next = withOptional(next, "fix", c.fix ?? base.fix);
-    next = withOptional(next, "fixRationale", c.fixRationale ?? base.fixRationale);
+    // A fix travels with its own rationale (as in runCritique's merge).
+    const src = c.fix ? c : base;
+    next = withOptional(next, "fix", src.fix);
+    next = withOptional(next, "fixRationale", src.fixRationale);
     if (!old) out.set(key, next); // created earlier in this run (duplicate candidate)
     else if (sameIssue(old, next)) out.delete(key);
     else out.set(key, { ...next, createdAt: old.createdAt, createdBy: old.createdBy, updatedAt: now });

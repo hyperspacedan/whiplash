@@ -89,7 +89,7 @@ export function validateCriticSettings(s: CriticSettings): string | null {
   return null;
 }
 
-const LOCAL_HOSTS =new Set(["localhost", "127.0.0.1", "[::1]"]);
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** Design §4.6 browser-direct: an http(s) URL whose host is localhost, 127.0.0.1 or [::1]. */
 export function isLocalBaseUrl(url: string): boolean {

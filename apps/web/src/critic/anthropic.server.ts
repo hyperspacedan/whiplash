@@ -35,8 +35,16 @@ export type AnthropicClientOptions = {
   sdk?: Anthropic;
 };
 
+/**
+ * SDK constructor options. Logging is off so the route's single log line does not depend on
+ * `ANTHROPIC_LOG` (the SDK would otherwise log requests and errors itself).
+ */
+export function anthropicClientOptions(apiKey: string): ConstructorParameters<typeof Anthropic>[0] {
+  return { apiKey, timeout: TIMEOUT_MS, maxRetries: 1, logLevel: "off" };
+}
+
 function sdkFor(opts: AnthropicClientOptions): Anthropic {
-  return opts.sdk ?? new Anthropic({ apiKey: opts.apiKey, timeout: TIMEOUT_MS, maxRetries: 1 });
+  return opts.sdk ?? new Anthropic(anthropicClientOptions(opts.apiKey));
 }
 
 function retryAfter(headers: Headers | undefined): number | undefined {

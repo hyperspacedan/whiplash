@@ -53,10 +53,13 @@ function freshIp(): string {
   return `203.0.113.${ipSeq}`;
 }
 
-function req(body: unknown, opts: { key?: string; ip?: string; raw?: string; url?: string } = {}): Request {
-  const headers: Record<string, string> = {
-    "content-type": "application/json",
-  };
+function req(
+  body: unknown,
+  opts: { key?: string; ip?: string; raw?: string; url?: string; contentType?: string | null } = {},
+): Request {
+  const headers: Record<string, string> = {};
+  const contentType = opts.contentType === undefined ? "application/json" : opts.contentType;
+  if (contentType !== null) headers["content-type"] = contentType;
   if (opts.key !== undefined) headers["x-critic-key"] = opts.key;
   if (opts.ip !== undefined) headers["x-forwarded-for"] = `${opts.ip}, 10.0.0.1`;
   return new Request(opts.url ?? "http://x/api/critique", {
@@ -113,7 +116,7 @@ describe("POST /api/critique", () => {
       req({ topology, settings: { provider: "rules" } }),
       req({ topology }),
       req(null, { raw: "{not json" }),
-      new Request("http://x/api/critique", { method: "POST" }),
+      new Request("http://x/api/critique", { method: "POST", headers: { "content-type": "application/json" } }),
     ]) {
       const res = await POST(r);
       expect(res.status).toBe(400);
@@ -121,6 +124,25 @@ describe("POST /api/critique", () => {
         code: "bad_request",
         message: CRITIC_ERROR_MESSAGES.bad_request,
       });
+    }
+  });
+
+  it("415 bad_request unless content-type is application/json, on both routes", async () => {
+    vi.stubEnv("CRITIC_PROVIDER", "mock");
+    const body = { topology, settings: { provider: "server" } };
+    for (const contentType of [null, "text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x", "json"]) {
+      for (const [post, url] of [
+        [POST, "http://x/api/critique"],
+        [testRoute.POST, "http://x/api/critique/test"],
+      ] as const) {
+        const res = await post(req(body, { contentType, url }));
+        expect(res.status, `${url} ${contentType}`).toBe(415);
+        expect((await res.json()).error).toEqual({ code: "bad_request", message: CRITIC_ERROR_MESSAGES.bad_request });
+      }
+    }
+    for (const contentType of ["application/json; charset=utf-8", "Application/JSON"]) {
+      expect((await POST(req(body, { contentType }))).status, contentType).toBe(200);
+      expect((await testRoute.POST(req(body, { contentType, url: "http://x/api/critique/test" }))).status, contentType).toBe(200);
     }
   });
 
@@ -141,7 +163,7 @@ describe("POST /api/critique", () => {
     });
     const r = new Request("http://x/api/critique", {
       method: "POST",
-      headers: { "content-length": "10" },
+      headers: { "content-length": "10", "content-type": "application/json" },
       body: stream,
       duplex: "half",
     } as RequestInit);

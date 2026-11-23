@@ -28,7 +28,7 @@ type Props = {
   onReconcile: () => void;
   /** The scroll container (Run critique scrolls it to the top). */
   ref?: Ref<HTMLDivElement>;
-  /** The last run's "N new issues", for the live region. */
+  /** The last run's "N new issues", for the live region. Run critique empties it when a run starts. */
   announcement: string;
 };
 
@@ -130,7 +130,7 @@ export function CritiquePanel({ onReconcile, ref, announcement }: Props) {
           </div>
         )}
       </div>
-      <p data-testid="critique-announce" role="status" aria-live="polite" className="sr-only">
+      <p data-testid="critique-announce" role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {announcement}
       </p>
     </section>

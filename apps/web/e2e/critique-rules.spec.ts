@@ -182,10 +182,30 @@ test("run critique in rules-only mode refreshes and toasts", async ({ browser })
     await a.getByTestId("settings-provider-rules").check();
     await a.getByTestId("settings-save").click();
     await expect(a.getByTestId("settings-dialog")).toHaveCount(0);
+    // Record every text the live region shows, to prove a repeated outcome is re-announced.
+    await a.getByTestId("critique-announce").evaluate((el) => {
+      const seen: string[] = [];
+      (window as unknown as { __announced: string[] }).__announced = seen;
+      new MutationObserver(() => seen.push(el.textContent ?? "")).observe(el, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+    });
+    const announced = () => a.evaluate(() => (window as unknown as { __announced: string[] }).__announced);
+
     await a.getByTestId("run-critique").click();
     await expect(a.getByTestId("toast")).toHaveText("Rules checked: 2 open issues");
     expect(critiqueCalls).toBe(0);
     await expectBothRulesOpen(a);
+    await expect(a.getByTestId("critique-announce")).toHaveText("0 new issues");
+
+    // The same outcome again: the region is cleared at the start of the run, then set again.
+    await expect(a.getByTestId("run-critique")).toHaveAttribute("aria-busy", "false");
+    await a.getByTestId("run-critique").click();
+    // (The first run's clear is a no-op: the region starts empty.)
+    await expect.poll(announced).toEqual(["0 new issues", "", "0 new issues"]);
+    expect(critiqueCalls).toBe(0);
   } finally {
     await close();
   }

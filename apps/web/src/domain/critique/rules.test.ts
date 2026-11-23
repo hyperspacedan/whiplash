@@ -154,11 +154,14 @@ describe("cycle", () => {
     expect(f[0]).toMatchObject({ fingerprint: "cycle:a,b", severity: "medium", edgeIds: ["1", "2"] });
     expect(f[0].fix).toBeUndefined();
     expect(f[0].fixRationale).toBeUndefined();
+    expect(f[0].title).toBe("Cyclic dependency between 2 components");
     expect(f[1].edgeIds).toEqual(["3", "4"]);
   });
   it("reports self-loops", () => {
     const t = topo({ nodes: [svc("a")], edges: [{ id: "1", source: "a", target: "a" }] });
+    const t2 = topo({ nodes: [{ ...svc("a"), label: "Orders" }], edges: [{ id: "1", source: "a", target: "a" }] });
     expect(by(t, "cycle")).toEqual([expect.objectContaining({ nodeIds: ["a"], edgeIds: ["1"] })]);
+    expect(by(t2, "cycle")[0].title).toBe("Orders depends on itself");
   });
   it("excludes clients from loops", () => {
     const t = topo({

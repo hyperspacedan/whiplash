@@ -2,6 +2,7 @@
 
 import { LoaderCircle, ScanSearch } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { runFromBrowser } from "../../critic/browserRun";
 import { useCriticConfig } from "../../critic/CriticConfigContext";
 import { criticErrorText } from "../../critic/errorText";
@@ -51,6 +52,9 @@ export function RunCritiqueButton({ onRun, onAnnounce, className }: Props) {
     if (running.current) return;
     running.current = true;
     setBusy(true);
+    // Empty the live region now (committed before the run goes on), so the same outcome as last
+    // time ("0 new issues") is still a change, and is announced again.
+    flushSync(() => onAnnounce(""));
     const ctrl = new AbortController();
     abort.current = ctrl;
     try {

@@ -46,7 +46,7 @@ export function jsonResponse(body: unknown, status = 200, headers: Record<string
  * `{ error: { code, message } }` with the mapped status. `message` is the fixed copy, or an
  * explicit override (the parseTopology message, which describes only the request's own shape).
  */
-export function errorResponse(err: CriticError, message?: string): Response {
+export function errorResponse(err: CriticError, message?: string, status = STATUS[err.code]): Response {
   const headers: Record<string, string> = {};
   const error: { code: CriticErrorCode; message: string; retryAfterSec?: number } = {
     code: err.code,
@@ -56,7 +56,19 @@ export function errorResponse(err: CriticError, message?: string): Response {
     error.retryAfterSec = err.retryAfterSec;
     headers["retry-after"] = String(err.retryAfterSec);
   }
-  return jsonResponse({ error }, STATUS[err.code], headers);
+  return jsonResponse({ error }, status, headers);
+}
+
+/**
+ * Both routes take JSON only: a `content-type` not starting with `application/json` gets a 415
+ * with code `bad_request` (no new error code: the client copy is the same), before the body is
+ * read. Returns null for a JSON request.
+ */
+export function rejectNonJson(req: Request): Response | null {
+  const type = (req.headers.get("content-type") ?? "").trim().toLowerCase();
+  if (type.startsWith("application/json")) return null;
+  req.body?.cancel().catch(() => {});
+  return errorResponse(new CriticError("bad_request"), undefined, 415);
 }
 
 /** One process-wide limiter for requests on the server's own key: 10 per 10 min per IP. */

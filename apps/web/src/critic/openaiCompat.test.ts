@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CriticError } from "./errors";
-import { createOpenAiCompatClient, pingOpenAiCompat } from "./openaiCompat";
+import { MAX_RESPONSE_BYTES, createOpenAiCompatClient, pingOpenAiCompat } from "./openaiCompat";
 import type { CriticInput } from "./types";
 
 const INPUT: CriticInput = {
@@ -181,6 +181,58 @@ describe("createOpenAiCompatClient", () => {
       expect(c.init.redirect).toBe("error");
       expect(c.init.signal).toBe(s);
     }
+  });
+
+  it("stops reading an upstream body past 2 MiB → invalid_response, and cancels the stream", async () => {
+    expect(MAX_RESPONSE_BYTES).toBe(2_097_152);
+    const chunk = new Uint8Array(64 * 1024).fill(0x20);
+    let pulls = 0;
+    let cancelled = false;
+    // Endless: without a cap the read never finishes.
+    const endless = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            pulls++;
+            controller.enqueue(chunk);
+          },
+          cancel() {
+            cancelled = true;
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    const client = createOpenAiCompatClient({ baseUrl: "https://x.test/v1", model: "m", fetch: stubFetch([endless]).fetch });
+    expect(await code(client.complete(INPUT, signal()))).toBe("invalid_response");
+    expect(pulls * chunk.byteLength).toBeLessThanOrEqual(MAX_RESPONSE_BYTES + 2 * chunk.byteLength);
+    expect(cancelled).toBe(true);
+  });
+
+  it("reads a body just under 2 MiB, split inside a multi-byte character", async () => {
+    const answer = {
+      issues: [
+        { category: "latency", severity: "low", title: "café", detail: "d", nodeIds: [], edgeIds: [], fix: null, fixRationale: null },
+      ],
+    };
+    const body = JSON.stringify({ choices: [{ message: { role: "assistant", content: JSON.stringify(answer) } }] });
+    const bytes = new TextEncoder().encode(body + " ".repeat(MAX_RESPONSE_BYTES - 200 - body.length));
+    expect(bytes.byteLength).toBeLessThanOrEqual(MAX_RESPONSE_BYTES);
+    const split = new TextEncoder().encode(body.slice(0, body.indexOf("é"))).byteLength + 1; // inside é
+    const res = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(bytes.slice(0, split));
+            controller.enqueue(bytes.slice(split));
+            controller.close();
+          },
+        }),
+        { status: 200 },
+      );
+    const { fetch, calls } = stubFetch([res]);
+    const client = createOpenAiCompatClient({ baseUrl: "https://x.test/v1", model: "m", fetch });
+    await expect(client.complete(INPUT, signal())).resolves.toEqual(answer);
+    expect(calls).toHaveLength(1);
   });
 
   it("Authorization header only when apiKey set", async () => {

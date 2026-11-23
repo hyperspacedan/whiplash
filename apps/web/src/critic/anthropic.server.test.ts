@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it } from "vitest";
 import { CriticError } from "./errors";
-import { createAnthropicClient, pingAnthropic } from "./anthropic.server";
+import { anthropicClientOptions, createAnthropicClient, pingAnthropic } from "./anthropic.server";
 import type { CriticInput } from "./types";
 
 const INPUT: CriticInput = { system: "SYS", user: "USER", view: {} as CriticInput["view"] };
@@ -143,6 +143,24 @@ describe("createAnthropicClient", () => {
       code: "rate_limited",
       retryAfterSec: 12,
     });
+  });
+});
+
+describe("anthropicClientOptions", () => {
+  it("passes the key, timeout and retries, with SDK logging off whatever ANTHROPIC_LOG says", () => {
+    const opts = anthropicClientOptions("sk-ant-k");
+    expect(opts).toEqual({ apiKey: "sk-ant-k", timeout: 90_000, maxRetries: 1, logLevel: "off" });
+    const before = process.env.ANTHROPIC_LOG;
+    process.env.ANTHROPIC_LOG = "debug";
+    try {
+      const client = new Anthropic(opts);
+      expect(client.logLevel).toBe("off");
+      expect(client.timeout).toBe(90_000);
+      expect(client.maxRetries).toBe(1);
+    } finally {
+      if (before === undefined) delete process.env.ANTHROPIC_LOG;
+      else process.env.ANTHROPIC_LOG = before;
+    }
   });
 });
 

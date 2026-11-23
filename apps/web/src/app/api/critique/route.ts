@@ -5,6 +5,7 @@ import { CritiqueRequestSchema, resolveProvider } from "../../../critic/resolveP
 import {
   errorResponse,
   jsonResponse,
+  rejectNonJson,
   logRequest,
   readUserKey,
   takeServerKeyToken,
@@ -24,6 +25,12 @@ export async function POST(req: Request): Promise<Response> {
   let provider: string | null = null;
   let model: string | null = null;
   const done = (code: LogCode) => logRequest("critique", { provider, model, ms: performance.now() - start, code });
+
+  const notJson = rejectNonJson(req);
+  if (notJson) {
+    done("bad_request");
+    return notJson;
+  }
 
   try {
     const parsed = CritiqueRequestSchema.safeParse(await readJsonBody(req));

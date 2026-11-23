@@ -154,7 +154,10 @@ function cycles(nodes: TopologyNode[], edges: TopologyEdge[]): RuleFinding[] {
       finding({
         category: "cycle",
         severity: "medium",
-        title: `Cyclic dependency between ${nodeIds.length} components`,
+        title:
+          nodeIds.length === 1
+            ? `${label.get(nodeIds[0]) ?? nodeIds[0]} depends on itself`
+            : `Cyclic dependency between ${nodeIds.length} components`,
         detail: `Traffic loops back on itself through ${names}. Cycles can amplify load and make failures cascade.`,
         nodeIds,
         edgeIds: internal.map((e) => e.id),

@@ -242,26 +242,28 @@ describe("planReconcile", () => {
 });
 
 describe("planAiRun", () => {
-  it("merges sources, takes ai text, fix = ai ?? stored, severity = max", () => {
+  it("merges sources, takes ai text, fix and rationale from one source (ai if it has a fix, else stored), severity = max", () => {
+    // A candidate rationale without a fix does not replace the stored fix's rationale.
     const w = planAiRun(store(issue()), [candidate({ fixRationale: "AI rationale" })], [finding()], ANA, NOW);
     expect(w.get("spof:db")).toEqual({
       ...issue(),
       sources: ["rule", "ai"],
       title: "AI title",
       detail: "AI detail",
-      fixRationale: "AI rationale",
+      fixRationale: "rule rationale",
       severity: "high",
       updatedAt: NOW,
     });
 
+    // An AI fix without a rationale does not inherit the stored fix's rationale.
     const aiFix = [{ op: "removeEdge" as const, edgeId: "e1" }];
     const low = issue({ severity: "low" });
-    expect(planAiRun(store(low), [candidate({ fix: aiFix, severity: "medium" })], [finding()], ANA, NOW).get("spof:db")).toMatchObject({
-      fix: aiFix,
-      severity: "medium",
-      createdBy: RULES,
-      createdAt: T0,
-    });
+    const merged = planAiRun(store(low), [candidate({ fix: aiFix, severity: "medium" })], [finding()], ANA, NOW).get("spof:db")!;
+    expect(merged).toMatchObject({ fix: aiFix, severity: "medium", createdBy: RULES, createdAt: T0 });
+    expect(merged).not.toHaveProperty("fixRationale");
+
+    const both = planAiRun(store(low), [candidate({ fix: aiFix, fixRationale: "AI rationale" })], [finding()], ANA, NOW);
+    expect(both.get("spof:db")).toMatchObject({ fix: aiFix, fixRationale: "AI rationale" });
   });
 
   it("dismissed stays dismissed", () => {

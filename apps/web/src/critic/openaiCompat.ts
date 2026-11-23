@@ -127,11 +127,39 @@ function validate(content: string): Validation {
   return { ok: false, repair: repairMessage({ kind: "schema", issues: parsed.error.issues }) };
 }
 
+/** Upstream response body cap: past it the answer is `invalid_response`, and the rest is never read. */
+export const MAX_RESPONSE_BYTES = 2_097_152;
+
+/**
+ * Reads the body through a byte counter (web streams only, so it runs in the browser and in Node)
+ * and parses it as JSON. Over the cap, the stream is cancelled → `invalid_response`.
+ */
+async function readJsonCapped(res: Response): Promise<unknown> {
+  if (res.body === null) throw new CriticError("invalid_response");
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_RESPONSE_BYTES) {
+      reader.cancel().catch(() => {});
+      throw new CriticError("invalid_response");
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  text += decoder.decode();
+  return JSON.parse(text);
+}
+
 async function readContent(res: Response): Promise<string> {
   let body: unknown;
   try {
-    body = await res.json();
+    body = await readJsonCapped(res);
   } catch (e) {
+    if (e instanceof CriticError) throw e;
     const name = typeof e === "object" && e !== null && "name" in e ? (e as { name: unknown }).name : "";
     if (name === "AbortError" || name === "TimeoutError") throw new CriticError("timed_out");
     throw new CriticError("invalid_response");
