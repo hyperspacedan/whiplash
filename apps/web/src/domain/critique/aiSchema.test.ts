@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { runCritique } from "../../critic/runCritique";
 import type { CriticClient } from "../../critic/types";
 import { AiCritiqueSchema, aiCritiqueJsonSchema, guardAiCritique, type AiCritique } from "./aiSchema";
-import { DETAIL_MAX, TITLE_MAX } from "./issues";
-import { gatewayToDb } from "./testing";
+import { DETAIL_MAX, IDS_MAX, TITLE_MAX } from "./issues";
+import { gatewayToDb, topo } from "./testing";
 
 type Issue = AiCritique["issues"][number];
 const issue = (o: Partial<Issue> = {}): Issue => ({
@@ -56,6 +56,50 @@ describe("AiCritiqueSchema", () => {
 });
 
 describe("guardAiCritique", () => {
+  it("adds each surviving edge's endpoints to nodeIds, so edge-only issues get distinct fingerprints", () => {
+    const t = topo({
+      nodes: [
+        { id: "gw", kind: "apiGateway", role: "gateway" },
+        { id: "db", kind: "postgres", role: "database" },
+        { id: "svc", kind: "service", role: "service" },
+      ],
+      edges: [
+        { id: "e1", source: "gw", target: "db" },
+        { id: "e2", source: "svc", target: "db" },
+      ],
+    });
+    const out = guardAiCritique(
+      {
+        issues: [
+          issue({ category: "latency", nodeIds: [], edgeIds: ["e1"] }),
+          issue({ category: "latency", nodeIds: [], edgeIds: ["e2", "ghost"] }),
+          // Named nodes come first; endpoints already named are not repeated.
+          issue({ category: "security", nodeIds: ["svc", "gw"], edgeIds: ["e1"] }),
+        ],
+      },
+      t,
+    );
+    expect(out.map((c) => c.fingerprint)).toEqual(["latency:db,gw", "latency:db,svc", "security:db,gw,svc"]);
+    expect(out[0].nodeIds).toEqual(["gw", "db"]);
+    expect(out[1].nodeIds).toEqual(["svc", "db"]);
+    expect(out[1].edgeIds).toEqual(["e2"]);
+    expect(out[2].nodeIds).toEqual(["svc", "gw", "db"]);
+  });
+
+  it("caps nodeIds at IDS_MAX after adding edge endpoints", () => {
+    const n = IDS_MAX + 10;
+    const t = topo({
+      nodes: Array.from({ length: n }, (_, i) => ({ id: `n${i}`, kind: "service", role: "service" as const })),
+      edges: Array.from({ length: n - 1 }, (_, i) => ({ id: `e${i}`, source: `n${i}`, target: `n${i + 1}` })),
+    });
+    const [c] = guardAiCritique(
+      { issues: [issue({ nodeIds: [], edgeIds: Array.from({ length: IDS_MAX }, (_, i) => `e${i}`) })] },
+      t,
+    );
+    expect(c.nodeIds).toHaveLength(IDS_MAX);
+    expect(c.nodeIds[0]).toBe("n0");
+  });
+
   it("guard drops unknown ids, drops issues left without ids, drops invalid/stale patches but keeps the issue, truncates text, caps at 50, dedupes fingerprints", async () => {
     const t = gatewayToDb();
     const insert = { op: "insertBetween" as const, edgeId: "e1", kind: "redis", label: "Cache" };

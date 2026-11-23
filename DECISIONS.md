@@ -431,6 +431,5 @@ A log of non-obvious technical decisions: what the situation was, what was caugh
 - **Its key is the first `x-forwarded-for` hop, which a client can spoof** unless a trusted proxy overwrites the header. Fine for a single-instance demo; Phase 5 deploy hardening must use the proxy-appended hop or a platform IP header.
 - **An AI-only fix's `resolved` status is not undone by Ctrl+Z.** Rule issues reopen because the reconciler sees the finding return; an AI-only issue has no rule to do that, and the status write is a separate non-undoable step.
 - **Parallel gateway-to-database edges produce several `redis` inserts in one fix,** because the finding merges the pair but the fix holds one `insertBetween` per edge.
-- **An AI issue with only `edgeIds` gets the fingerprint `<category>:`,** so two such issues in one category collide. Deriving `nodeIds` from the edge endpoints is a future fix.
 - **A stored hand-edited setting is not re-validated at run time,** so an `anthropic` choice without a key falls back to the server default.
 **Why:** Each is rare or harmless at demo scale and the board stays consistent.

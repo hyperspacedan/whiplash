@@ -98,20 +98,26 @@ function guardFix(wire: WirePatch[] | null, topology: Topology): Patch[] | undef
 }
 
 /**
- * Design §4.6 post-parse guards: unknown ids dropped, issues left with no ids dropped, invalid or
- * stale fixes dropped whole (the issue stays), text truncated, fingerprints de-duplicated (first
- * wins), at most MAX_AI_ISSUES kept.
+ * Design §4.6 post-parse guards: unknown ids dropped, each kept edge's endpoints added to nodeIds
+ * (capped at IDS_MAX), issues left with no ids dropped, invalid or stale fixes dropped whole (the
+ * issue stays), text truncated, fingerprints de-duplicated (first wins), at most MAX_AI_ISSUES kept.
  */
 export function guardAiCritique(raw: AiCritique, topology: Topology): IssueCandidate[] {
   const nodeIds = new Set(topology.nodes.map((n) => n.id));
-  const edgeIds = new Set(topology.edges.map((e) => e.id));
+  const edgeById = new Map(topology.edges.map((e) => [e.id, e]));
   const out: IssueCandidate[] = [];
   const seen = new Set<string>();
 
   for (const i of raw.issues) {
     if (out.length >= MAX_AI_ISSUES) break;
-    const nodes = [...new Set(i.nodeIds.filter((id) => nodeIds.has(id)))].slice(0, IDS_MAX);
-    const edges = [...new Set(i.edgeIds.filter((id) => edgeIds.has(id)))].slice(0, IDS_MAX);
+    const edges = [...new Set(i.edgeIds.filter((id) => edgeById.has(id)))].slice(0, IDS_MAX);
+    // An edge's endpoints belong to the issue too: an edge-only issue then gets a real fingerprint,
+    // resolves when its nodes go, and its card can show them.
+    const endpoints = edges.flatMap((id) => {
+      const e = edgeById.get(id)!;
+      return [e.source, e.target];
+    });
+    const nodes = [...new Set([...i.nodeIds, ...endpoints].filter((id) => nodeIds.has(id)))].slice(0, IDS_MAX);
     if (nodes.length === 0 && edges.length === 0) continue;
     const fp = fingerprint(i.category, nodes);
     if (seen.has(fp)) continue;
