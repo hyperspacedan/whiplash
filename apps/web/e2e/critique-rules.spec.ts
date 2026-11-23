@@ -121,24 +121,48 @@ test("dismiss syncs and reopen restores", async ({ browser }) => {
   }
 });
 
-test("stale fix is disabled", async ({ browser }) => {
+test("stale fix on an open card is disabled with a re-run hint", async ({ browser }) => {
+  const { a, b, close } = await twoClients(browser);
+  try {
+    // Two parallel gateway→postgres edges: deleting one keeps the unbounded issue open.
+    await a.getByTestId("topbar-import-input").setInputFiles(fixture("gateway-postgres-twin-edges.json"));
+    await expect(a.getByTestId("edge")).toHaveCount(2);
+    await expect(card(b, UNBOUNDED)).toHaveAttribute("data-status", "open");
+    // The mock (server default under e2e) adds the AI source; its fix splits both edges and, now that
+    // the issue is not rule-only, the reconciler keeps that fix instead of re-deriving it.
+    await a.getByTestId("run-critique").click();
+    await expect(card(a, UNBOUNDED)).toHaveAttribute("data-sources", "ai rule");
+    await expect(card(b, UNBOUNDED)).toHaveAttribute("data-sources", "ai rule");
+    await expect(card(a, UNBOUNDED).getByTestId("issue-fix")).toBeEnabled();
+
+    await b.getByTestId("edge").first().locator("path.wl-edge-path").click({ force: true });
+    await b.keyboard.press("Delete");
+    await expect(b.getByTestId("edge")).toHaveCount(1);
+    await expect(a.getByTestId("edge")).toHaveCount(1);
+
+    const stale = card(a, UNBOUNDED);
+    await expect(stale).toHaveAttribute("data-status", "open");
+    await expect(stale.getByTestId("issue-fix-stale")).toHaveText("Board changed — re-run critique");
+    await expect(stale.getByTestId("issue-fix")).toBeDisabled();
+  } finally {
+    await close();
+  }
+});
+
+test("a double click on Fix adds exactly one replica; the resolved card offers no enabled Fix", async ({ browser }) => {
   const { a, b, close } = await twoClients(browser);
   try {
     await importGatewayPostgres(a);
     await expectBothRulesOpen(b);
-    await card(a, UNBOUNDED).getByTestId("issue-dismiss").click();
-    await expect(card(b, UNBOUNDED)).toHaveCount(0); // b's closed section is collapsed
-
-    await b.getByTestId("edge").locator("path.wl-edge-path").click({ force: true });
-    await b.keyboard.press("Delete");
-    await expect(b.getByTestId("edge")).toHaveCount(0);
-    await expect(a.getByTestId("edge")).toHaveCount(0);
-
-    await openClosedSection(a);
-    const dismissed = card(a, UNBOUNDED);
-    await expect(dismissed).toHaveAttribute("data-status", "dismissed");
-    await expect(dismissed.getByTestId("issue-fix-stale")).toHaveText("Board changed — re-run critique");
-    await expect(dismissed.getByTestId("issue-fix")).toBeDisabled();
+    await card(a, SPOF).getByTestId("issue-fix").dblclick();
+    for (const page of [a, b]) {
+      await expect(nodesOf(page, "postgres")).toHaveCount(2);
+      await openClosedSection(page);
+      await expect(card(page, SPOF)).toHaveAttribute("data-status", "resolved");
+      await expect(card(page, SPOF).getByTestId("issue-fix")).toBeDisabled();
+      await expect(card(page, SPOF).getByTestId("issue-fix-stale")).toHaveCount(0);
+    }
+    await expect(nodesOf(a, "postgres")).toHaveCount(2);
   } finally {
     await close();
   }

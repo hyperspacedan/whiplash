@@ -5,9 +5,9 @@ import * as Y from "yjs";
 import type { IssueCandidate } from "../domain/critique/issues";
 import type { Patch } from "../domain/critique/patches";
 import { parseTopology, type Topology } from "../domain/topology";
-import { applyFix } from "./applyFix";
+import { applyFix, applyIssueFix } from "./applyFix";
 import { getBoardMaps } from "./board";
-import { applyAiRun, readIssues, reconcileRules } from "./critiques";
+import { applyAiRun, readIssues, reconcileRules, setIssueStatus } from "./critiques";
 import { removeEdges } from "./edges";
 import { createFlowStore } from "./flowStore";
 import { addNode } from "./nodes";
@@ -235,5 +235,55 @@ describe("applyFix", () => {
     const endGesture = vi.fn();
     mustOk(applyFix(doc, CACHE_FIX, { endGesture }));
     expect(endGesture).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("applyIssueFix (the card's Fix)", () => {
+  const countKind = (doc: Y.Doc, kind: string) => docToTopology(doc).nodes.filter((n) => n.kind === kind).length;
+
+  /** What one click on Fix does: apply the stored fix, then reconcile at once. */
+  function click(doc: Y.Doc, gestures: ReturnType<typeof setup>["gestures"], fp: string) {
+    const r = applyIssueFix(doc, fp, gestures);
+    if (r.ok) reconcileRules(doc);
+    return r;
+  }
+
+  it("a double click on the spof Fix adds exactly one replica", () => {
+    const { doc, gestures } = setup();
+    reconcileRules(doc, 1);
+    expect(click(doc, gestures, SPOF).ok).toBe(true);
+    expect(readIssues(doc).get(SPOF)!.status).toBe("resolved");
+    expect(click(doc, gestures, SPOF)).toEqual({ ok: false, reason: "closed" });
+    expect(countKind(doc, "postgres")).toBe(2);
+  });
+
+  it("a double click on the unbounded Fix adds exactly one redis and is not reported stale", () => {
+    const { doc, gestures } = setup();
+    reconcileRules(doc, 1);
+    expect(click(doc, gestures, UNBOUNDED).ok).toBe(true);
+    expect(click(doc, gestures, UNBOUNDED)).toEqual({ ok: false, reason: "closed" });
+    expect(countKind(doc, "redis")).toBe(1);
+  });
+
+  it("does nothing for a dismissed or resolved issue, or an unknown key", () => {
+    const { doc, gestures } = setup();
+    reconcileRules(doc, 1);
+    setIssueStatus(doc, SPOF, "dismissed");
+    expect(applyIssueFix(doc, SPOF, gestures)).toEqual({ ok: false, reason: "closed" });
+    setIssueStatus(doc, SPOF, "resolved");
+    expect(applyIssueFix(doc, SPOF, gestures)).toEqual({ ok: false, reason: "closed" });
+    expect(applyIssueFix(doc, "nope:x", gestures)).toEqual({ ok: false, reason: "closed" });
+    expect(countKind(doc, "postgres")).toBe(1);
+  });
+
+  it("an open issue whose fix went stale reports stale and writes nothing", () => {
+    const { doc, gestures } = setup();
+    reconcileRules(doc, 1);
+    removeEdges(doc, ["fx-e1"]);
+    // Not reconciled yet: the stored issue is still open with its old fix.
+    const r = applyIssueFix(doc, UNBOUNDED, gestures);
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.reason).toBe("stale");
+    expect(countKind(doc, "redis")).toBe(0);
   });
 });

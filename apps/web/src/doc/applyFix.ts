@@ -108,3 +108,20 @@ export function applyFix(
   }
   return { ok: true, createdNodeIds };
 }
+
+export type ApplyIssueFixResult = ApplyFixResult | { ok: false; reason: "closed" };
+
+/**
+ * The card's Fix: re-reads the issue from the doc and applies its stored fix only while the issue
+ * is open, so a second click (or a click on a card that is leaving) never applies it twice. The
+ * caller reconciles right after an `ok` result so a rule issue's status updates at once.
+ */
+export function applyIssueFix(
+  doc: Y.Doc,
+  fingerprint: string,
+  gestures: Pick<GestureController, "endGesture">,
+): ApplyIssueFixResult {
+  const issue = readIssues(doc).get(fingerprint);
+  if (!issue || issue.status !== "open" || !issue.fix) return { ok: false, reason: "closed" };
+  return applyFix(doc, issue.fix, gestures, { resolveFingerprint: fingerprint });
+}

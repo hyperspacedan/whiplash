@@ -2,7 +2,7 @@
 
 import { motion, useIsPresent, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useState, type FocusEvent, type MouseEvent } from "react";
-import { applyFix } from "../../doc/applyFix";
+import { applyIssueFix } from "../../doc/applyFix";
 import { setIssueStatus } from "../../doc/critiques";
 import type { Severity } from "../../domain/critique/categories";
 import type { CritiqueIssue } from "../../domain/critique/issues";
@@ -51,6 +51,8 @@ export function IssueCard({ issue, now, onShow, onStale, onReconcile }: Props) {
   const open = issue.status === "open";
   // Re-validated against every reconciled topology, so a peer's edit disables a fix live.
   const fixValid = useMemo(() => (fix ? validatePatches(topology, fix).ok : null), [fix, topology]);
+  // Only an open issue can be fixed; a resolved or dismissed card never offers an enabled Fix.
+  const canFix = open && fixValid === true;
 
   const hover = () => {
     if (present) critiques.setHovered(fingerprint);
@@ -76,9 +78,12 @@ export function IssueCard({ issue, now, onShow, onStale, onReconcile }: Props) {
   };
 
   const onFix = () => {
-    if (!fix) return;
-    const r = applyFix(doc, fix, board, { resolveFingerprint: fingerprint });
-    if (!r.ok) onStale();
+    // Re-reads the issue from the doc: a second click, or one on a card whose issue a peer just
+    // closed, does nothing.
+    const r = applyIssueFix(doc, fingerprint, board);
+    // Reconcile now so the status and the topology used by fixValid update before the next click.
+    if (r.ok) onReconcile();
+    else if (r.reason === "stale") onStale();
   };
   const onDismiss = () => {
     setIssueStatus(doc, fingerprint, "dismissed");
@@ -107,7 +112,7 @@ export function IssueCard({ issue, now, onShow, onStale, onReconcile }: Props) {
       data-sources={sources.join(" ")}
       className={`group/card cursor-pointer rounded-lg border border-border bg-surface p-3 transition-colors hover:border-border-strong focus-within:border-border-strong ${
         open ? "" : "opacity-80"
-      }`}
+      } ${present ? "" : "pointer-events-none"}`}
       onMouseEnter={hover}
       onMouseLeave={unhover}
       onFocus={hover}
@@ -175,8 +180,8 @@ export function IssueCard({ issue, now, onShow, onStale, onReconcile }: Props) {
             type="button"
             data-testid="issue-fix"
             className={PRIMARY}
-            disabled={!fixValid}
-            title={fixValid ? issue.fixRationale : STALE_FIX_TEXT}
+            disabled={!canFix}
+            title={!open ? "Reopen to apply this fix" : fixValid ? issue.fixRationale : STALE_FIX_TEXT}
             onClick={act(onFix)}
           >
             Fix
@@ -191,7 +196,7 @@ export function IssueCard({ issue, now, onShow, onStale, onReconcile }: Props) {
             Reopen
           </button>
         )}
-        {fix && !fixValid && (
+        {fix && open && !fixValid && (
           <span data-testid="issue-fix-stale" className="w-full text-[11px] leading-4 text-muted">
             {STALE_FIX_TEXT}
           </span>
