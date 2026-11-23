@@ -89,7 +89,7 @@ export function sameIssue(a: CritiqueIssue, b: CritiqueIssue): boolean {
 }
 
 /** Canonical order (rule before ai) so every client computes the same array. */
-function unionSources(...lists: readonly Source[][]): Source[] {
+export function unionSources(...lists: readonly Source[][]): Source[] {
   const all = new Set(lists.flat());
   return SOURCES.filter((s) => all.has(s));
 }

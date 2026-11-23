@@ -1,0 +1,141 @@
+import { describe, expect, it } from "vitest";
+import { runCritique } from "../../critic/runCritique";
+import type { CriticClient } from "../../critic/types";
+import { AiCritiqueSchema, aiCritiqueJsonSchema, guardAiCritique, type AiCritique } from "./aiSchema";
+import { DETAIL_MAX, TITLE_MAX } from "./issues";
+import { gatewayToDb } from "./testing";
+
+type Issue = AiCritique["issues"][number];
+const issue = (o: Partial<Issue> = {}): Issue => ({
+  category: "latency",
+  severity: "medium",
+  title: "t",
+  detail: "d",
+  nodeIds: ["gw"],
+  edgeIds: [],
+  fix: null,
+  fixRationale: null,
+  ...o,
+});
+
+const FORBIDDEN = ["oneOf", "minLength", "maxLength", "minimum", "maximum", "pattern", "exclusiveMinimum", "exclusiveMaximum"];
+
+function walk(node: unknown, visit: (o: Record<string, unknown>) => void): void {
+  if (Array.isArray(node)) node.forEach((n) => walk(n, visit));
+  else if (node !== null && typeof node === "object") {
+    const o = node as Record<string, unknown>;
+    visit(o);
+    Object.values(o).forEach((v) => walk(v, visit));
+  }
+}
+
+describe("AiCritiqueSchema", () => {
+  it("JSON schema has no oneOf/minLength/maxLength/minimum/maximum/pattern and every object has additionalProperties false", () => {
+    const schema = aiCritiqueJsonSchema();
+    let objects = 0;
+    walk(schema, (o) => {
+      for (const k of FORBIDDEN) expect(o, `forbidden ${k}`).not.toHaveProperty(k);
+      expect(o).not.toHaveProperty("$ref");
+      if (o.type === "object") {
+        objects++;
+        expect(o.additionalProperties).toBe(false);
+        // OpenAI strict mode: every property is required.
+        expect([...((o.required as string[]) ?? [])].sort()).toEqual(Object.keys(o.properties as object).sort());
+      }
+    });
+    // root, issue, addNode, addNode.data, addEdge, removeEdge, updateNodeData, insertBetween
+    expect(objects).toBe(8);
+    expect(JSON.stringify(schema)).toContain('"anyOf"');
+  });
+
+  it("rejects an unknown op and an extra key on the raw object", () => {
+    const bad = { issues: [issue({ fix: [{ op: "deleteNode", nodeId: "gw" } as never] })] };
+    expect(AiCritiqueSchema.safeParse(bad).success).toBe(false);
+    expect(AiCritiqueSchema.safeParse({ issues: [{ ...issue(), extra: 1 }] }).success).toBe(false);
+  });
+});
+
+describe("guardAiCritique", () => {
+  it("guard drops unknown ids, drops issues left without ids, drops invalid/stale patches but keeps the issue, truncates text, caps at 50, dedupes fingerprints", async () => {
+    const t = gatewayToDb();
+    const insert = { op: "insertBetween" as const, edgeId: "e1", kind: "redis", label: "Cache" };
+    const head: Issue[] = [
+      // 0: unknown ids are dropped; the 10 KB title and long detail are truncated; valid fix kept
+      issue({
+        category: "unbounded_traffic",
+        severity: "high",
+        title: "x".repeat(10 * 1024),
+        detail: "y".repeat(5000),
+        nodeIds: ["db", "ghost", "gw", "gw"],
+        edgeIds: ["e1", "nope"],
+        fix: [insert],
+        fixRationale: "cache it",
+      }),
+      // 1: only unknown ids → dropped
+      issue({ category: "security", nodeIds: ["ghost"], edgeIds: ["nope"] }),
+      // 2: a patch with kind 'note' fails validatePatches → whole fix dropped, issue kept
+      issue({
+        category: "data_consistency",
+        nodeIds: ["db"],
+        fix: [
+          { op: "updateNodeData", nodeId: "db", field: "replicas", value: 2 },
+          { op: "addNode", ref: "n", kind: "note", label: "x", near: "db", data: null },
+        ],
+        fixRationale: "why",
+      }),
+      // 3: schema-valid but PatchSchema-invalid value (replicas 0) and a stale edge → fix dropped
+      issue({ category: "security", nodeIds: ["gw"], fix: [{ op: "updateNodeData", nodeId: "gw", field: "replicas", value: 0 }] }),
+      issue({ category: "cycle", nodeIds: ["gw"], fix: [{ op: "removeEdge", edgeId: "gone" }] }),
+      // 5: duplicate fingerprint of 0 → first wins
+      issue({ category: "unbounded_traffic", title: "dup", nodeIds: ["gw", "db"] }),
+    ];
+    // 300 issues in all. The filler collapses to two fingerprints (dedupe, first wins); the cap is
+    // checked below on a board with enough nodes for 300 distinct fingerprints.
+    const filler: Issue[] = Array.from({ length: 300 - head.length }, (_, i) =>
+      issue({ category: "other", title: `f${i}`, nodeIds: i % 2 ? ["gw"] : ["db"], edgeIds: [] }),
+    );
+    const raw: AiCritique = { issues: [...head, ...filler] };
+    expect(AiCritiqueSchema.safeParse(raw).success).toBe(true);
+
+    const out = guardAiCritique(raw, t);
+    const fps = out.map((c) => c.fingerprint);
+    expect(new Set(fps).size).toBe(fps.length);
+
+    const ut = out.find((c) => c.fingerprint === "unbounded_traffic:db,gw")!;
+    expect(ut.title).toHaveLength(TITLE_MAX);
+    expect(ut.detail).toHaveLength(DETAIL_MAX);
+    expect(ut.nodeIds).toEqual(["db", "gw"]);
+    expect(ut.edgeIds).toEqual(["e1"]);
+    expect(ut.sources).toEqual(["ai"]);
+    expect(ut.fix).toEqual([insert]);
+    expect(ut.fixRationale).toBe("cache it");
+
+    expect(out.some((c) => c.category === "security" && c.nodeIds.length === 0)).toBe(false);
+    for (const cat of ["data_consistency", "security", "cycle"]) {
+      const c = out.find((x) => x.category === cat)!;
+      expect(c, cat).toBeDefined();
+      expect(c.fix, cat).toBeUndefined();
+      expect(c.fixRationale, cat).toBeUndefined();
+    }
+    expect(out.filter((c) => c.category === "other").map((c) => c.title)).toEqual(["f0", "f1"]);
+
+    // Cap: 300 unique fingerprints over a board with 300 nodes → 50 kept, in order.
+    const big = {
+      ...t,
+      nodes: Array.from({ length: 300 }, (_, i) => ({ ...t.nodes[0], id: `n${i}`, label: `n${i}` })),
+      edges: [],
+    };
+    const many: AiCritique = { issues: big.nodes.map((n) => issue({ nodeIds: [n.id], title: n.id })) };
+    const capped = guardAiCritique(many, big);
+    expect(capped).toHaveLength(50);
+    expect(capped[49].title).toBe("n49");
+
+    // An op outside the enum fails the raw safeParse → the whole response is invalid_response.
+    const client: CriticClient = {
+      provider: "mock",
+      model: "m",
+      complete: async () => ({ issues: [...head, issue({ fix: [{ op: "explode", edgeId: "e1" } as never] })] }),
+    };
+    await expect(runCritique(t, client)).rejects.toMatchObject({ code: "invalid_response" });
+  });
+});
