@@ -22,3 +22,6 @@ export type CritiqueResult = {
   model: string | null;
   durationMs: number;
 };
+
+/** The server's env-configured provider, passed to the client as a prop (design §4.5). */
+export type CriticServerDefault = { provider: AiProvider; model: string };
