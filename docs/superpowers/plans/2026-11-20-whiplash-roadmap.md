@@ -54,3 +54,5 @@
 
 - **Phase 4:** the `critiques` map is persisted with the doc, as part of the snapshot.
 - **Phase 5:** rate-limit keying uses the first `x-forwarded-for` hop, which a client can spoof. Deploy hardening must use a trusted proxy hop or a platform IP header (see DECISIONS, "Known limitations (Phase 3)").
+- **Phase 5:** abuse controls for proxying with a user-supplied key. The user-key path of `/api/critique` has no rate limit, and the server can be made to fetch arbitrary public https hosts (the URL guard blocks only non-public addresses and non-https URLs). Add a limit on that path and decide whether to restrict OpenAI-compatible base URLs.
+- **Phase 5:** an `Origin` check on `/api/critique` (and `/api/critique/test`), so other sites cannot drive the server's key or its outbound fetches from a visitor's browser.
