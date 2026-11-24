@@ -11,8 +11,9 @@ const FEATURES = [
 
 export function Landing() {
   return (
-    <main className="flex flex-1 items-center justify-center overflow-y-auto bg-canvas px-6 py-10">
-      <div className="w-full max-w-xl">
+    <main className="flex flex-1 justify-center overflow-y-auto bg-canvas px-6 py-10">
+      {/* my-auto centers vertically but, unlike items-center, never clips the top on a short viewport. */}
+      <div className="my-auto w-full max-w-xl">
         <p className="font-mono text-sm font-medium text-muted">Whiplash</p>
         <h1 className="mt-3 text-4xl font-semibold tracking-tight text-foreground sm:text-5xl">
           Sketch architecture together, with a critic in the room.
