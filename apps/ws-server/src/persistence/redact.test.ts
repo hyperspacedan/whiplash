@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { redactSecrets } from "./redact.js";
+import { redactError, redactSecrets } from "./redact.js";
 
 describe("redactSecrets", () => {
   const url = "postgres://alice:s3cretpw@db.example.com:5432/app";
@@ -19,5 +19,23 @@ describe("redactSecrets", () => {
 
   it("ignores undefined and empty secrets", () => {
     expect(redactSecrets("nothing here", [undefined, ""])).toBe("nothing here");
+  });
+});
+
+describe("redactError", () => {
+  const url = "postgres://user:secretpw@host:5432/app";
+
+  it("returns a new Error with the secrets redacted and no cause", () => {
+    const original = new Error(`connect to ${url} failed (secretpw)`);
+    const out = redactError(original, [url]);
+    expect(out).not.toBe(original);
+    expect(out.message).not.toContain("secretpw");
+    expect(out.message).not.toContain("user:");
+    expect(out.message).toContain("***");
+    expect(out.cause).toBeUndefined();
+  });
+
+  it("handles a non-Error value", () => {
+    expect(redactError(`bad ${url}`, [url]).message).toBe("bad ***");
   });
 });

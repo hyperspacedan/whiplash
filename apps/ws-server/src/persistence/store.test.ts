@@ -168,3 +168,31 @@ describe("MemoryStore", () => {
     expect(Date.now() - t).toBeGreaterThanOrEqual(50);
   });
 });
+
+describe("DrizzleStore error redaction", () => {
+  const url = "postgres://user:secretpw@host:5432/app";
+  const failing = () => {
+    throw new Error(`connection to ${url} refused`);
+  };
+  // Only the query-builder entry points are reached before the throw.
+  const db = { select: failing, insert: failing } as unknown as ConstructorParameters<
+    typeof DrizzleStore
+  >[0];
+  const store = new DrizzleStore(db, async () => {}, [url]);
+
+  it("redacts the url from a load error", async () => {
+    const err: unknown = await store.load("r").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toContain("refused");
+    expect((err as Error).message).not.toContain("secretpw");
+    expect((err as Error).cause).toBeUndefined();
+  });
+
+  it("redacts the url from a save error", async () => {
+    const err: unknown = await store
+      .save("r", new Uint8Array([1]))
+      .catch((e: unknown) => e);
+    expect((err as Error).message).toContain("refused");
+    expect((err as Error).message).not.toContain("secretpw");
+  });
+});

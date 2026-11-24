@@ -28,3 +28,15 @@ export function redactSecrets(
   }
   return out;
 }
+
+/**
+ * A new Error whose message has every secret redacted. The original is not
+ * attached as `cause`, so nothing that logs the result can reach it.
+ */
+export function redactError(
+  err: unknown,
+  secrets: (string | undefined)[],
+): Error {
+  const message = err instanceof Error ? err.message : String(err);
+  return new Error(redactSecrets(message, secrets));
+}

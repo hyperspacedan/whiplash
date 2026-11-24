@@ -171,7 +171,16 @@ export class Room {
       );
       return "unpersisted";
     }
-    Y.applyUpdate(this.doc, row, PERSISTENCE_ORIGIN);
+    try {
+      Y.applyUpdate(this.doc, row, PERSISTENCE_ORIGIN);
+    } catch (err) {
+      // Not expected once the scratch doc accepted the row; guarded so a
+      // throw settles the load instead of leaving it to the timeout.
+      this.log(
+        `ws-server: snapshot failed to apply for room ${this.id}; running unpersisted, row left untouched: ${describeError(err)}`,
+      );
+      return "unpersisted";
+    }
     return "ready";
   }
 

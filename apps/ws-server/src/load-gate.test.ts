@@ -4,7 +4,7 @@ import * as Y from "yjs";
 import * as encoding from "lib0/encoding";
 import { Awareness, encodeAwarenessUpdate } from "y-protocols/awareness";
 import { WebsocketProvider } from "y-websocket";
-import { MemoryStore } from "./persistence/store.js";
+import { DrizzleStore, MemoryStore } from "./persistence/store.js";
 import { RoomRegistry } from "./rooms.js";
 import { CLOSE_TRY_AGAIN, createWsServer } from "./server.js";
 
@@ -211,6 +211,28 @@ describe("load gate", () => {
     await synced(a);
     expect(a.doc.getMap("nodes").get("stored")).toBe("from-db");
     expect(rooms.get("r-fail").state).toBe("ready");
+  });
+
+  it("logs a store's load failure with its secrets redacted", async () => {
+    const lines: string[] = [];
+    const url = "postgres://user:secretpw@host:5432/app";
+    const db = {
+      select: () => {
+        throw new Error(`connection to ${url} refused`);
+      },
+    } as unknown as ConstructorParameters<typeof DrizzleStore>[0];
+    const store = new DrizzleStore(db, async () => {}, [url]);
+    const { port } = await startServer({
+      store,
+      log: (line) => lines.push(line),
+    });
+
+    const raw = rawClient(port, "/r-secret");
+    expect(await closed(raw)).toBe(CLOSE_TRY_AGAIN);
+    const line = lines.find((l) => l.includes("r-secret"));
+    expect(line).toContain("refused");
+    expect(line).not.toContain("secretpw");
+    expect(line).not.toContain("user:");
   });
 
   it("closes with 1013 on timeout and discards the late result", async () => {

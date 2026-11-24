@@ -10,7 +10,7 @@ import { migrate as migratePg } from "drizzle-orm/node-postgres/migrator";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import pg from "pg";
 import { acquireDirLock } from "./lock.js";
-import { redactSecrets } from "./redact.js";
+import { redactError, redactSecrets } from "./redact.js";
 import { boards } from "./schema.js";
 
 export interface BoardStore {
@@ -38,28 +38,38 @@ export function resolveDataDir(dir: string | undefined): string {
 
 type Db = PgDatabase<PgQueryResultHKT>;
 
+/** Load and save errors are rethrown with these secrets redacted, so callers can log them. */
 export class DrizzleStore implements BoardStore {
   constructor(
     private readonly db: Db,
     private readonly onClose: () => Promise<void>,
+    private readonly secrets: (string | undefined)[] = [],
   ) {}
 
   async load(roomId: string): Promise<Uint8Array | null> {
-    const rows = await this.db
-      .select({ state: boards.state })
-      .from(boards)
-      .where(eq(boards.roomId, roomId));
-    return rows[0]?.state ?? null;
+    try {
+      const rows = await this.db
+        .select({ state: boards.state })
+        .from(boards)
+        .where(eq(boards.roomId, roomId));
+      return rows[0]?.state ?? null;
+    } catch (err) {
+      throw redactError(err, this.secrets);
+    }
   }
 
   async save(roomId: string, state: Uint8Array): Promise<void> {
-    await this.db
-      .insert(boards)
-      .values({ roomId, state })
-      .onConflictDoUpdate({
-        target: boards.roomId,
-        set: { state, updatedAt: sql`now()` },
-      });
+    try {
+      await this.db
+        .insert(boards)
+        .values({ roomId, state })
+        .onConflictDoUpdate({
+          target: boards.roomId,
+          set: { state, updatedAt: sql`now()` },
+        });
+    } catch (err) {
+      throw redactError(err, this.secrets);
+    }
   }
 
   async close(): Promise<void> {
@@ -85,7 +95,7 @@ async function openPostgres(url: string): Promise<DrizzleStore> {
   try {
     const db = drizzlePg({ client: pool });
     await migratePg(db, { migrationsFolder: MIGRATIONS_FOLDER });
-    return new DrizzleStore(db, () => pool.end());
+    return new DrizzleStore(db, () => pool.end(), [url]);
   } catch (err) {
     await pool.end().catch(() => {});
     throw err;
