@@ -89,7 +89,15 @@ export class DrizzleStore implements BoardStore {
 }
 
 async function openPostgres(url: string): Promise<DrizzleStore> {
-  const pool = new pg.Pool({ connectionString: url, connectionTimeoutMillis: 5000 });
+  const pool = new pg.Pool({
+    connectionString: url,
+    connectionTimeoutMillis: 5000,
+    // Server-side: Postgres cancels a statement running longer than this.
+    statement_timeout: 10_000,
+    // Client-side: a query on a half-open connection fails instead of
+    // hanging save(), load() and pool.end() forever.
+    query_timeout: 15_000,
+  });
   // An idle-client error must not crash the process.
   pool.on("error", () => {});
   try {

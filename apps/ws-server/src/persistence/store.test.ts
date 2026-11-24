@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import pg from "pg";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import {
   DrizzleStore,
@@ -118,6 +119,25 @@ describe("openStore", () => {
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.reason).not.toContain("secretpw");
     expect(Date.now() - started).toBeLessThan(10_000);
+  });
+
+  it("gives postgres queries a client-side and a server-side timeout", async () => {
+    let options: pg.PoolConfig | undefined;
+    const spy = vi.spyOn(pg, "Pool").mockImplementation(function (config) {
+      options = config;
+      throw new Error("stop here");
+    });
+    try {
+      const r = await openStore({ DATABASE_URL: "postgres://u:pw@127.0.0.1:1/x" });
+      expect(r.ok).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(options).toMatchObject({
+      connectionTimeoutMillis: 5000,
+      query_timeout: 15_000,
+      statement_timeout: 10_000,
+    });
   });
 
   it("treats an empty DATABASE_URL as unset (pglite)", async () => {
