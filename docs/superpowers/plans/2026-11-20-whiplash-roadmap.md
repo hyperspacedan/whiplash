@@ -62,3 +62,9 @@
 - **Phase 5:** the pre-load queue bounds the message count (256), not bytes. At the 5 MiB `maxPayload` that is about 1.28 GB per connection in the worst case. Bound the queued bytes too.
 - **Phase 5:** an explicit flush (the last client leaving a room) bypasses the save backoff, so a join/leave loop can hammer a failing database. Respect the backoff on that path.
 - **Phase 5:** a shared Postgres (Neon) wants migrations as a deploy step rather than at server start, and an unreachable database should report its cause rather than drizzle's `Failed query`.
+- **Phase 5:** log redaction covers a URL-form `DATABASE_URL` only. A key=value DSN (`host=… password=…`) is not redacted, so its password fragment could reach a log line.
+- **Phase 5:** shutdown takes up to a 10 s flush plus a 1 s close grace, which exceeds `docker stop`'s default 10 s and Fly's default 5 s. Set `stop_grace_period` (compose) / `kill_timeout` (Fly) to at least 15 s.
+- **Phase 5:** an in-flight save of a room that `flushAll` counted as missed can outlive `store.close()`. Await or abandon it explicitly before closing the store.
+- **Phase 5:** the pool's `'error'` handler swallows idle-client errors without a log line. Log them (redacted).
+- **Phase 5:** an unreachable Postgres's reason shows drizzle's "Failed query" or an empty `AggregateError`. Read `err.cause` / `err.code` (and an `AggregateError`'s `errors`) for the real reason.
+- **Phase 5:** shutdown saves a room twice against a failing store (the release flush and then `flushAll`). Skip rooms whose flush is already in flight or failing.

@@ -476,13 +476,24 @@ A log of non-obvious technical decisions: what the situation was, what was caugh
 - **A load failure closes with 1013 instead of serving an empty board.** An empty board would let the first edit overwrite the real one on the next save. The client retries, and a room whose load failed, timed out (5 s) or overflowed the 256-message pre-load queue is never saved.
 - **A corrupt row runs unpersisted, with no client notice (accepted limitation).** The server never saves over a row it cannot read, so the bad row stays for inspection. The cost is that people can edit a board that silently will not persist.
 - **Migrations run at startup** (`drizzle-orm` migrator, folder `apps/ws-server/drizzle`), for both backends. No separate migrate step for a clone; a shared Postgres would want one in Phase 5.
-- **Stale-lock takeover.** PGlite allows one process per data dir, so a `whiplash.lock` file holds the pid. A dead pid, an unparsable file or our own pid left by a crash is taken over; a live other process makes startup fail with a readable reason (and so persistence is disabled) rather than corrupt the dir.
+- **Stale-lock takeover.** PGlite allows one process per data dir, so a `whiplash.lock` file holds the pid. A dead pid, an unparsable file or our own pid left by a crash is taken over; a live other process makes the ws-server refuse to start (see "Phase 4 final-review fix wave") rather than corrupt the dir.
 - **A 4 MiB room cap closes the sender with 4413.** See "Phase 4 Task 4". 4 MiB leaves headroom under the 5 MiB frame limit, so a room that hits the cap can still sync.
 - **The restart e2e stops the server with SIGTERM and asserts `flushed 0, missed 0`, not kill -9.** It tests the shutdown flush we ship. Surviving a hard kill would depend on PGlite's own crash recovery, which is not ours to test. The test holds no client across the restart, so a reconnecting page cannot re-seed the board and pass for the wrong reason.
-- **Server logs moved from stderr to stdout,** so one stream carries `saved room <id> (<n> bytes)` and the shutdown line. No log line contains `DATABASE_URL` or its userinfo; store errors are redacted at the source.
-- **The pre-load `rejected` flag drops frames after a 1003,** since the socket is already closing.
+- **Server logs moved from stderr to stdout,** so one stream carries `saved room <id> (<n> bytes)` and the shutdown line. The restart e2e reads the server's stdout for those lines, so a log moved back to stderr would break it. No log line contains `DATABASE_URL` or its userinfo; store errors are redacted at the source.
+- **A connection's `rejected` flag drops every frame after its close,** whether 1003 (unsupported message), 1013 (load failed or pre-load queue overflow) or 4413 (too large), including frames still queued from the load, since the socket is already closing.
 **Why:** Correctness of what is on disk beats availability of a board that might overwrite it.
 
 **Limitations:**
 - A save failure retries with backoff (2 s doubling to 60 s) and keeps the room in memory; shutdown flush gives up after 10 s and logs `missed`.
 - An unreachable Postgres shows drizzle's `Failed query` as the reason, not the underlying cause.
+
+## 2026-11-24 — Phase 4 final-review fix wave
+
+**Context:** Fixes from the whole-branch review of Phase 4.
+**Decisions:**
+- **A locked PGlite dir refuses to start.** `openStore` returns `{ ok: false, code: "locked" }` for a `DirLockedError`; `index.ts` writes `another ws-server is using <dir>; stop it or set WHIPLASH_DATA_DIR` to stderr and exits 1. Running unpersisted beside the holder would quietly save nothing, which is worse than not starting. Every other open failure still degrades to `PERSISTENCE DISABLED: <reason>`.
+- **The 4413 toast now reads "This board is too large to sync (limit 4 MiB). Export it, trim it, and import it into a new board."** It was "Export it and remove some content.", but the client is already Offline when it shows, so content cannot be removed in place. Once a board is at the cap, every editor's next growing edit is refused the same way.
+- **The size estimate after a save is `state.length + bytes admitted since the save started`.** The old `state.length + (estimate - estimateBefore)` lost up to ~1 MiB of growth when an exact measure overwrote the estimate mid-save. The counter is independent of exact measures; saves never overlap (`RoomSaver`), so one counter suffices.
+- **Postgres queries time out:** `statement_timeout: 10_000` (server-side cancel) and `query_timeout: 15_000` (client-side, so a half-open connection cannot hang `save()`, `load()` or `pool.end()`).
+- **The root 404 is generic ("Page not found");** `/board/[roomId]/not-found.tsx` keeps the board copy for an invalid id.
+**Why:** Each closes a gap where the server or the UI said something untrue.
