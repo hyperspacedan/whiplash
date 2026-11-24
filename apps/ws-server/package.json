@@ -9,11 +9,14 @@
     "start": "node dist/index.js",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "db:generate": "drizzle-kit generate"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",
+    "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.2",
+    "drizzle-kit": "^0.31.11",
     "eslint": "^9.39.5",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
@@ -22,7 +25,10 @@
     "y-websocket": "^3.1.0"
   },
   "dependencies": {
+    "@electric-sql/pglite": "^0.5.16",
+    "drizzle-orm": "^0.45.4",
     "lib0": "^0.2.120",
+    "pg": "^8.23.1",
     "ws": "^8.23.0",
     "y-protocols": "^1.0.7",
     "yjs": "^13.6.33"

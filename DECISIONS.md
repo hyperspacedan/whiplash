@@ -447,3 +447,13 @@ A log of non-obvious technical decisions: what the situation was, what was caugh
 - **Parallel gateway-to-database edges produce several `redis` inserts in one fix,** because the finding merges the pair but the fix holds one `insertBetween` per edge.
 - **A stored hand-edited setting is not re-validated at run time,** so an `anthropic` choice without a key falls back to the server default.
 **Why:** Each is rare or harmless at demo scale and the board stays consistent.
+
+## 2026-11-24 — Phase 4 Task 1: BoardStore
+
+**Context:** Storage layer for persistence (`apps/ws-server/src/persistence`).
+**Decisions:**
+- **`bytea` is a `customType`.** drizzle-orm 0.45.4 has no pg-core `bytea` export, so `schema.ts` maps it by hand and normalises pg's `Buffer` and PGlite's `Uint8Array` to a plain `Uint8Array`.
+- **Empty `DATABASE_URL` means unset** (PGlite). The default `WHIPLASH_DATA_DIR` resolves against the ws-server package root via `import.meta.url`, so it is the same from `src/` and `dist/`; a user-supplied relative path resolves against cwd.
+- **The lock file lives inside the PGlite data dir** (`whiplash.lock`) and is released on `close()`; a dead pid (ESRCH) or unparsable content is taken over.
+- **`DrizzleStore.rowTimes()` is a test-only method** on the concrete class, not on `BoardStore`.
+**Why:** Keeps the interface minimal while letting tests assert `created_at`/`updated_at`.
