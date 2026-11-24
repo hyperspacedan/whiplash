@@ -9,6 +9,7 @@ import {
   parseRoomFromPath,
   send,
 } from "./protocol.js";
+import type { BoardStore } from "./persistence/store.js";
 import { type Room, RoomRegistry } from "./rooms.js";
 
 export const MAX_PAYLOAD = 5 * 1024 * 1024;
@@ -21,14 +22,22 @@ const MAX_REASON_LENGTH = 200;
 export const CLOSE_INVALID_ROOM = 4400;
 export const CLOSE_UNSUPPORTED = 1003;
 export const CLOSE_GOING_AWAY = 1001;
+/** Retryable: a room's load failed or timed out, or its pre-load queue overflowed. */
+export const CLOSE_TRY_AGAIN = 1013;
+
+/** Most messages one connection may send while its room is still loading. */
+export const MAX_QUEUED_MESSAGES = 256;
 
 export interface WsServerOptions {
   /** `0` picks a free port. */
   port: number;
   roomIdleMs?: number;
   heartbeatMs?: number;
-  /** Receives one short line per rejected message. Defaults to console.warn. */
+  /** Receives one short line per rejected message or failed load. Defaults to console.warn. */
   log?: (line: string) => void;
+  /** Absent or null: every room runs in memory, unpersisted. */
+  store?: BoardStore | null;
+  loadTimeoutMs?: number;
 }
 
 export interface WsServer {
@@ -64,8 +73,15 @@ export async function createWsServer({
   roomIdleMs,
   heartbeatMs = HEARTBEAT_MS,
   log = (line) => console.warn(line),
+  store = null,
+  loadTimeoutMs,
 }: WsServerOptions): Promise<WsServer> {
-  const rooms = new RoomRegistry(roomIdleMs);
+  const rooms = new RoomRegistry({
+    idleMs: roomIdleMs,
+    store,
+    loadTimeoutMs,
+    log,
+  });
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD });
   /** Whether each connection has answered the last heartbeat ping. */
   const alive = new WeakMap<WebSocket, boolean>();
@@ -102,15 +118,23 @@ export async function createWsServer({
   });
 
   function setupConnection(conn: WebSocket, room: Room): void {
+    // Registered at once, so release() and awareness cleanup work even for
+    // a connection that leaves while the room is still loading.
     room.conns.set(conn, new Set());
     alive.set(conn, true);
+    /** Messages received while the room loads; null once they are live. */
+    let queue: { data: RawData; isBinary: boolean }[] | null =
+      room.state === "loading" ? [] : null;
+    /** Set once this connection is being closed, so later messages are dropped. */
+    let rejected = false;
 
-    // ws emits 'error' for protocol violations (e.g. an oversized frame)
-    // and then closes the socket itself; cleanup happens on 'close'.
-    conn.on("error", () => {});
-    conn.on("pong", () => alive.set(conn, true));
+    function reject(code: number, reason: string): void {
+      rejected = true;
+      queue = null;
+      conn.close(code, reason);
+    }
 
-    conn.on("message", (data, isBinary) => {
+    function receive(data: RawData, isBinary: boolean): void {
       try {
         if (!isBinary) throw new Error("Text frames are not supported");
         handleMessage(room, conn, toBytes(data));
@@ -118,19 +142,65 @@ export async function createWsServer({
         log(
           `ws-server: closing a connection in room ${room.id}: ${describeError(err)}`,
         );
-        conn.close(CLOSE_UNSUPPORTED, "unsupported message");
+        reject(CLOSE_UNSUPPORTED, "unsupported message");
       }
+    }
+
+    // ws emits 'error' for protocol violations (e.g. an oversized frame)
+    // and then closes the socket itself; cleanup happens on 'close'.
+    conn.on("error", () => {});
+    conn.on("pong", () => alive.set(conn, true));
+
+    conn.on("message", (data, isBinary) => {
+      if (rejected) return;
+      if (queue === null) {
+        receive(data, isBinary);
+        return;
+      }
+      if (queue.length >= MAX_QUEUED_MESSAGES) {
+        log(
+          `ws-server: closing a connection in room ${room.id}: more than ${MAX_QUEUED_MESSAGES} messages while loading`,
+        );
+        reject(CLOSE_TRY_AGAIN, "try again later");
+        return;
+      }
+      queue.push({ data, isBinary });
     });
 
     conn.on("close", () => {
+      rejected = true;
+      queue = null;
       const controlled = room.conns.get(conn);
       room.conns.delete(conn);
       if (controlled && controlled.size > 0) {
         removeAwarenessStates(room.awareness, [...controlled], null);
       }
+      // A no-op for a room that was already discarded.
       rooms.release(room);
     });
 
+    if (queue === null) {
+      sendInitialState(conn, room);
+      return;
+    }
+    void room.whenSettled().then((outcome) => {
+      if (rejected) return;
+      if (outcome === "failed") {
+        reject(CLOSE_TRY_AGAIN, "try again later");
+        return;
+      }
+      const pending = queue ?? [];
+      queue = null;
+      sendInitialState(conn, room);
+      for (const { data, isBinary } of pending) {
+        if (rejected) break;
+        receive(data, isBinary);
+      }
+    });
+  }
+
+  /** Sync step 1 plus a snapshot of everyone's awareness state. */
+  function sendInitialState(conn: WebSocket, room: Room): void {
     send(conn, encodeSyncStep1(room.doc));
     const states = room.awareness.getStates();
     if (states.size > 0) {

@@ -143,8 +143,11 @@ export class MemoryStore implements BoardStore {
   failSave?: Error;
   loadDelayMs?: number;
   saveDelayMs?: number;
+  /** When set, replaces the default load behaviour, so a test can control each call. */
+  loadHook?: (roomId: string) => Promise<Uint8Array | null>;
 
   async load(roomId: string): Promise<Uint8Array | null> {
+    if (this.loadHook) return this.loadHook(roomId);
     if (this.loadDelayMs) await sleep(this.loadDelayMs);
     if (this.failLoad) throw this.failLoad;
     return this.rows.get(roomId) ?? null;
