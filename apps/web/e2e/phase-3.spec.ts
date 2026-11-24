@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { parseTopology } from "../src/domain/topology";
-import { twoClients } from "./helpers";
+import { importFile, twoClients } from "./helpers";
 
 /*
  * Spec §5.12.3 Phase 3 scenario, with the mock as the server default (playwright.config.ts sets
@@ -18,7 +18,7 @@ const SPOF = "spof:fx-db";
 const UNBOUNDED = "unbounded_traffic:fx-db,fx-gw";
 
 async function importGatewayPostgres(page: Page) {
-  await page.getByTestId("topbar-import-input").setInputFiles(fixture("gateway-postgres.json"));
+  await importFile(page, fixture("gateway-postgres.json"));
   await expect(nodesOf(page, "postgres")).toHaveCount(1);
 }
 

@@ -52,3 +52,12 @@ export async function twoClients(browser: Browser) {
   const b = await openRoom(browser, room);
   return { a: a.page, b: b.page, close: () => Promise.all([a.context.close(), b.context.close()]) };
 }
+
+/** Import a file via the top bar, confirming the "replaces the board for everyone" dialog if others are present. */
+export async function importFile(page: Page, file: string) {
+  await page.getByTestId("topbar-import-input").setInputFiles(file);
+  const confirm = page.getByTestId("import-confirm-import");
+  const done = page.getByText(/^Imported \d+ component/);
+  await confirm.or(done).first().waitFor();
+  if (await confirm.isVisible()) await confirm.click();
+}
