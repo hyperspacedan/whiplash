@@ -152,7 +152,14 @@ describe("openStore", () => {
     const b = await openStore({ WHIPLASH_DATA_DIR: dir });
     expect(a.ok).toBe(true);
     expect(b.ok).toBe(false);
+    if (!b.ok) expect(b.code).toBe("locked");
     if (a.ok) await a.store.close();
+  });
+
+  it("gives other open failures no code", async () => {
+    const r = await openStore({ DATABASE_URL: "postgres://u:pw@127.0.0.1:1/x" });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.code).toBeUndefined();
   });
 });
 

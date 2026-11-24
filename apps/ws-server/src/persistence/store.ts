@@ -9,7 +9,7 @@ import { drizzle as drizzlePg } from "drizzle-orm/node-postgres";
 import { migrate as migratePg } from "drizzle-orm/node-postgres/migrator";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import pg from "pg";
-import { acquireDirLock } from "./lock.js";
+import { acquireDirLock, DirLockedError } from "./lock.js";
 import { redactError, redactSecrets } from "./redact.js";
 import { boards } from "./schema.js";
 
@@ -21,7 +21,8 @@ export interface BoardStore {
 
 export type OpenStoreResult =
   | { ok: true; store: BoardStore; kind: "postgres" | "pglite" }
-  | { ok: false; reason: string }; // reason already redacted
+  // reason already redacted; code "locked": another live process holds the PGlite dir
+  | { ok: false; reason: string; code?: "locked" };
 
 // src/persistence/ and dist/persistence/ are both two levels below the package root.
 const PACKAGE_ROOT = path.resolve(
@@ -148,7 +149,9 @@ export async function openStore(env: {
     return { ok: true, store, kind: "pglite" };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    return { ok: false, reason: redactSecrets(message, [url]) };
+    const reason = redactSecrets(message, [url]);
+    if (err instanceof DirLockedError) return { ok: false, reason, code: "locked" };
+    return { ok: false, reason };
   }
 }
 

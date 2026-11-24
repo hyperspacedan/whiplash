@@ -19,6 +19,13 @@ function positiveInt(value: string | undefined): number | undefined {
 const log = (line: string) => console.log(line);
 
 const opened = await openStore(process.env);
+if (!opened.ok && opened.code === "locked") {
+  // Running unpersisted beside the holder would quietly save nothing; refuse instead.
+  console.error(
+    `another ws-server is using ${resolveDataDir(process.env.WHIPLASH_DATA_DIR)}; stop it or set WHIPLASH_DATA_DIR`,
+  );
+  process.exit(1);
+}
 if (opened.ok) {
   // Never the URL: it may carry credentials.
   log(
