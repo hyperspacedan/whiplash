@@ -467,3 +467,22 @@ A log of non-obvious technical decisions: what the situation was, what was caugh
 - **The size estimate over-counts, and is made exact only near the cap.** It grows by each applied update's length (a duplicate or overlapping update adds bytes the doc does not gain). Only when `estimate + update` crosses the cap does the server compute `mergeUpdates([state, update])`; the estimate resets to that exact size, and to the saved snapshot's size after each save. A room that drifts high costs one extra encode, not a false rejection.
 - **A rejected update's room is not closed,** only the sender; the room stays editable by everyone else.
 **Why:** Keeps the per-message cost O(update) in the common case.
+
+## 2026-11-24 — Phase 4: persistence behaviour
+
+**Context:** Boards survive restarts. These are the choices that shape what a user or operator sees.
+**Decisions:**
+- **PGlite by default, Postgres through `DATABASE_URL` (user-picked).** A clone runs with no Docker and no keys; the same Drizzle schema and migrations serve both. An empty `DATABASE_URL` counts as unset. If neither backend opens, the server logs `PERSISTENCE DISABLED: <reason>` and runs in memory.
+- **A load failure closes with 1013 instead of serving an empty board.** An empty board would let the first edit overwrite the real one on the next save. The client retries, and a room whose load failed, timed out (5 s) or overflowed the 256-message pre-load queue is never saved.
+- **A corrupt row runs unpersisted, with no client notice (accepted limitation).** The server never saves over a row it cannot read, so the bad row stays for inspection. The cost is that people can edit a board that silently will not persist.
+- **Migrations run at startup** (`drizzle-orm` migrator, folder `apps/ws-server/drizzle`), for both backends. No separate migrate step for a clone; a shared Postgres would want one in Phase 5.
+- **Stale-lock takeover.** PGlite allows one process per data dir, so a `whiplash.lock` file holds the pid. A dead pid, an unparsable file or our own pid left by a crash is taken over; a live other process makes startup fail with a readable reason (and so persistence is disabled) rather than corrupt the dir.
+- **A 4 MiB room cap closes the sender with 4413.** See "Phase 4 Task 4". 4 MiB leaves headroom under the 5 MiB frame limit, so a room that hits the cap can still sync.
+- **The restart e2e stops the server with SIGTERM and asserts `flushed 0, missed 0`, not kill -9.** It tests the shutdown flush we ship. Surviving a hard kill would depend on PGlite's own crash recovery, which is not ours to test. The test holds no client across the restart, so a reconnecting page cannot re-seed the board and pass for the wrong reason.
+- **Server logs moved from stderr to stdout,** so one stream carries `saved room <id> (<n> bytes)` and the shutdown line. No log line contains `DATABASE_URL` or its userinfo; store errors are redacted at the source.
+- **The pre-load `rejected` flag drops frames after a 1003,** since the socket is already closing.
+**Why:** Correctness of what is on disk beats availability of a board that might overwrite it.
+
+**Limitations:**
+- A save failure retries with backoff (2 s doubling to 60 s) and keeps the room in memory; shutdown flush gives up after 10 s and logs `missed`.
+- An unreachable Postgres shows drizzle's `Failed query` as the reason, not the underlying cause.

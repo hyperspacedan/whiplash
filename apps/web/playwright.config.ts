@@ -17,6 +17,8 @@ const criticEnv = { CRITIC_PROVIDER: "mock", CRITIC_MOCK_DELAY_MS: "400" };
 
 export default defineConfig({
   testDir: "e2e",
+  // CI uploads the HTML report when a run fails.
+  reporter: process.env.CI ? [["dot"], ["html", { open: "never" }]] : "list",
   use: { baseURL: "http://localhost:3100" },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   // All serve production builds: run `npm run build` (all workspaces) before `npm run e2e`.

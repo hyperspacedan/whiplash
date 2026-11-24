@@ -34,7 +34,7 @@
 | 1b | `phase-1b-custom-components` | `componentDefs` map, drawing pad (roughjs + perfect-freehand), custom component dialog, palette "This board" section, def edit/delete | `e2e/phase-1b.spec.ts` |
 | 2 | `phase-2-multiplayer` | `apps/ws-server` (own typed y-protocols server, see DECISIONS), `WebsocketProvider`, awareness cursors, presence, status, temporary `?room=` | `e2e/phase-2.spec.ts` (two contexts) |
 | 3 (done 2026-11-23) | `phase-3-critic` | rules engine (role-based), patches, critique reconcile, `/api/critique`, providers (anthropic, openai-compatible, browser-direct localhost, mock), URL guard, settings panel, critique panel | `e2e/phase-3.spec.ts` (mock provider) |
-| 4 | `phase-4-persistence` | `/` landing, `/board/[roomId]`, Drizzle + Postgres, debounced persistence (10 s / max 30 s), shutdown flush, README + Mermaid, LICENSE, CI | `e2e/phase-4.spec.ts` (ws restart) |
+| 4 (done 2026-11-24) | `phase-4-persistence` | `/` landing, `/board/[roomId]`, Drizzle + Postgres, debounced persistence (10 s / max 30 s), shutdown flush, README + Mermaid, LICENSE, CI | `e2e/phase-4.spec.ts` (ws restart) |
 | 5 | `phase-5-deploy` | Dockerfile + `fly.toml`, Vercel config, Neon migrations, Origin allowlist, smoke e2e against deployed URLs (user confirms before any account action) | `e2e/smoke.spec.ts` |
 
 ## Cross-phase interfaces (fixed in 1a unless noted; later phases extend, never rename)
@@ -56,3 +56,9 @@
 - **Phase 5:** rate-limit keying uses the first `x-forwarded-for` hop, which a client can spoof. Deploy hardening must use a trusted proxy hop or a platform IP header (see DECISIONS, "Known limitations (Phase 3)").
 - **Phase 5:** abuse controls for proxying with a user-supplied key. The user-key path of `/api/critique` has no rate limit, and the server can be made to fetch arbitrary public https hosts (the URL guard blocks only non-public addresses and non-https URLs). Add a limit on that path and decide whether to restrict OpenAI-compatible base URLs.
 - **Phase 5:** an `Origin` check on `/api/critique` (and `/api/critique/test`), so other sites cannot drive the server's key or its outbound fetches from a visitor's browser.
+
+## Carried from Phase 4
+
+- **Phase 5:** the pre-load queue bounds the message count (256), not bytes. At the 5 MiB `maxPayload` that is about 1.28 GB per connection in the worst case. Bound the queued bytes too.
+- **Phase 5:** an explicit flush (the last client leaving a room) bypasses the save backoff, so a join/leave loop can hammer a failing database. Respect the backoff on that path.
+- **Phase 5:** a shared Postgres (Neon) wants migrations as a deploy step rather than at server start, and an unreachable database should report its cause rather than drizzle's `Failed query`.
