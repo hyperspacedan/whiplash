@@ -11,7 +11,7 @@ import {
 } from "./protocol.js";
 import { SHUTDOWN_FLUSH_MS } from "./persistence/saver.js";
 import type { BoardStore } from "./persistence/store.js";
-import { type Room, RoomRegistry } from "./rooms.js";
+import { type Room, RoomRegistry, RoomTooLargeError } from "./rooms.js";
 
 export const MAX_PAYLOAD = 5 * 1024 * 1024;
 export const HEARTBEAT_MS = 30_000;
@@ -23,6 +23,8 @@ const MAX_REASON_LENGTH = 200;
 export const CLOSE_INVALID_ROOM = 4400;
 export const CLOSE_UNSUPPORTED = 1003;
 export const CLOSE_GOING_AWAY = 1001;
+/** A room would grow past its size cap. */
+export const CLOSE_ROOM_TOO_LARGE = 4413;
 /** Retryable: a room's load failed or timed out, or its pre-load queue overflowed. */
 export const CLOSE_TRY_AGAIN = 1013;
 
@@ -41,6 +43,8 @@ export interface WsServerOptions {
   loadTimeoutMs?: number;
   saveDebounceMs?: number;
   saveMaxWaitMs?: number;
+  /** Cap on a room's encoded size; tests lower it. */
+  maxRoomBytes?: number;
   /** How long close() waits for dirty rooms to save. */
   shutdownFlushMs?: number;
 }
@@ -88,6 +92,7 @@ export async function createWsServer({
   loadTimeoutMs,
   saveDebounceMs,
   saveMaxWaitMs,
+  maxRoomBytes,
   shutdownFlushMs = SHUTDOWN_FLUSH_MS,
 }: WsServerOptions): Promise<WsServer> {
   const rooms = new RoomRegistry({
@@ -96,6 +101,7 @@ export async function createWsServer({
     loadTimeoutMs,
     saveDebounceMs,
     saveMaxWaitMs,
+    maxRoomBytes,
     log,
   });
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD });
@@ -161,6 +167,10 @@ export async function createWsServer({
         log(
           `ws-server: closing a connection in room ${room.id}: ${describeError(err)}`,
         );
+        if (err instanceof RoomTooLargeError) {
+          reject(CLOSE_ROOM_TOO_LARGE, "room too large");
+          return;
+        }
         reject(CLOSE_UNSUPPORTED, "unsupported message");
       }
     }

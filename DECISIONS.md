@@ -458,3 +458,12 @@ A log of non-obvious technical decisions: what the situation was, what was caugh
 - **`DrizzleStore.rowTimes()` is a test-only method** on the concrete class, not on `BoardStore`.
 **Why:** Keeps the interface minimal while letting tests assert `created_at`/`updated_at`.
 - **Lock staleness (Task 1 fix).** A lock holding our own pid is stale unless this process holds that dir (pid reuse after a crash in a container). A lock with empty or unparseable content is stale only when older than 2 s by mtime, which narrows the create-then-write race.
+
+## 2026-11-24 — Phase 4 Task 4: room size cap
+
+**Context:** Rooms are capped at 4 MiB (`MAX_ROOM_BYTES`); an update that would cross it closes the sender with 4413 and the client shows a toast.
+**Decisions:**
+- **`ToastProvider` moved from `Editor` up into `BoardClient`'s `Room`.** The toast host must exist where `useBoardDoc` runs, which is above the editor. `Room` is now a thin `ToastProvider` around `RoomBody`; `Editor` no longer mounts one. Chosen over a `ConnectionStatusContext` notice channel because it adds no new state and keeps the wiring out of `BoardClient`'s routing logic.
+- **The size estimate over-counts, and is made exact only near the cap.** It grows by each applied update's length (a duplicate or overlapping update adds bytes the doc does not gain). Only when `estimate + update` crosses the cap does the server compute `mergeUpdates([state, update])`; the estimate resets to that exact size, and to the saved snapshot's size after each save. A room that drifts high costs one extra encode, not a false rejection.
+- **A rejected update's room is not closed,** only the sender; the room stays editable by everyone else.
+**Why:** Keeps the per-message cost O(update) in the common case.

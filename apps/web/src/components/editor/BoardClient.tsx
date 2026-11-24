@@ -1,17 +1,20 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { CriticConfigContext } from "../../critic/CriticConfigContext";
 import type { CriticServerDefault } from "../../critic/types";
 import { isValidRoomId, newRoomId } from "../../sync/room";
 import { ConnectionStatusContext, useBoardDoc } from "../../sync/useBoardDoc";
+import { ToastProvider, useToast } from "../ui/ToastContext";
 import { BoardProvider } from "./BoardContext";
 import { Editor, EditorSkeleton } from "./Editor";
 
 /** The synced editor for one room; shows the shell skeleton until the doc exists. */
-function Room({ roomId, wsUrl }: { roomId: string; wsUrl: string }) {
-  const { doc, provider, status } = useBoardDoc(roomId, wsUrl);
+function RoomBody({ roomId, wsUrl }: { roomId: string; wsUrl: string }) {
+  const show = useToast();
+  const onNotice = useCallback((text: string) => show("error", text), [show]);
+  const { doc, provider, status } = useBoardDoc(roomId, wsUrl, onNotice);
   if (!doc) return <EditorSkeleton />;
   return (
     <ConnectionStatusContext.Provider value={status}>
@@ -19,6 +22,15 @@ function Room({ roomId, wsUrl }: { roomId: string; wsUrl: string }) {
         <Editor />
       </BoardProvider>
     </ConnectionStatusContext.Provider>
+  );
+}
+
+/** The toast host sits above the doc so sync notices work before the editor mounts. */
+function Room({ roomId, wsUrl }: { roomId: string; wsUrl: string }) {
+  return (
+    <ToastProvider>
+      <RoomBody roomId={roomId} wsUrl={wsUrl} />
+    </ToastProvider>
   );
 }
 

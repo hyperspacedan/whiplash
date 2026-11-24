@@ -1,8 +1,9 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { WebsocketProvider } from "y-websocket";
 import * as Y from "yjs";
+import { closeNotice } from "./closeNotice";
 import { nextStatus, type ConnectionStatus, type ProviderStatusEvent } from "./connectionStatus";
 import { shouldReconnect } from "./reconnect";
 
@@ -71,10 +72,16 @@ const connecting = (): ConnectionStatus => "connecting";
 export function useBoardDoc(
   roomId: string,
   wsUrl: string,
+  onNotice?: (text: string) => void,
 ): { doc: Y.Doc | null; provider: WebsocketProvider | null; status: ConnectionStatus } {
   const key = `${wsUrl}\n${roomId}`;
   // Service objects only (the doc container + its provider); nodes/edges live inside the doc.
   const [session, setSession] = useState<Session | null>(null);
+  // Latest callback without re-creating the provider when its identity changes.
+  const onNoticeRef = useRef(onNotice);
+  useEffect(() => {
+    onNoticeRef.current = onNotice;
+  }, [onNotice]);
 
   useEffect(() => {
     const doc = new Y.Doc();
@@ -84,6 +91,12 @@ export function useBoardDoc(
       connect: false,
       shouldReconnect: (e) => shouldReconnect(e.code),
     });
+    // `event` is null when the client closed the socket itself.
+    const onConnectionClose = (event: CloseEvent | null) => {
+      const text = event ? closeNotice(event.code) : null;
+      if (text) onNoticeRef.current?.(text);
+    };
+    provider.on("connection-close", onConnectionClose);
     let status = OFFLINE_STORE;
     try {
       // Throws synchronously (via `new WebSocket`) for a malformed URL; the board still works locally.

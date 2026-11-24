@@ -18,6 +18,17 @@ export const LOAD_TIMEOUT_MS = 5000;
 /** Longest error reason written to the log. */
 const MAX_REASON_LENGTH = 200;
 
+/** Largest a room's encoded state may grow to. */
+export const MAX_ROOM_BYTES = 4 * 1024 * 1024;
+
+/** Thrown before applying an update that would take a room over its cap. */
+export class RoomTooLargeError extends Error {
+  constructor() {
+    super("room too large");
+    this.name = "RoomTooLargeError";
+  }
+}
+
 /** Transaction origin of a snapshot applied from the store. */
 export const PERSISTENCE_ORIGIN: unique symbol = Symbol("persistence");
 
@@ -30,6 +41,8 @@ export interface RoomOptions {
   loadTimeoutMs?: number;
   saveDebounceMs?: number;
   saveMaxWaitMs?: number;
+  /** Cap on a room's encoded size; tests lower it. */
+  maxRoomBytes?: number;
   log?: (line: string) => void;
 }
 
@@ -51,8 +64,11 @@ export class Room {
   /** Each connection, mapped to the awareness client ids it controls. */
   readonly conns: Map<WebSocket, Set<number>>;
   state: RoomState;
+  /** Upper-bound guess of the doc's encoded size; made exact whenever it nears the cap. */
+  private sizeEstimate: number;
 
   private readonly store: BoardStore | null;
+  private readonly maxRoomBytes: number;
   private readonly log: (line: string) => void;
   private readonly saveDebounceMs: number;
   private readonly saveMaxWaitMs: number;
@@ -71,11 +87,14 @@ export class Room {
       loadTimeoutMs = LOAD_TIMEOUT_MS,
       saveDebounceMs = SAVE_DEBOUNCE_MS,
       saveMaxWaitMs = SAVE_MAX_WAIT_MS,
+      maxRoomBytes = MAX_ROOM_BYTES,
       log = (line) => console.warn(line),
     }: RoomOptions = {},
   ) {
     this.id = id;
+    this.maxRoomBytes = maxRoomBytes;
     this.doc = new Y.Doc();
+    this.sizeEstimate = Y.encodeStateAsUpdate(this.doc).length;
     this.awareness = new Awareness(this.doc);
     // The server is not a participant, so it publishes no state of its own.
     this.awareness.setLocalState(null);
@@ -136,6 +155,22 @@ export class Room {
     return this.saver?.flush() ?? Promise.resolve(true);
   }
 
+  /**
+   * Called with an update before it is applied. Throws RoomTooLargeError if
+   * applying it would take the room over its cap; otherwise counts it.
+   */
+  admitUpdate(update: Uint8Array): void {
+    if (this.sizeEstimate + update.length > this.maxRoomBytes) {
+      // The estimate only over-counts (overlapping updates), so measure.
+      const exact = Y.mergeUpdates([Y.encodeStateAsUpdate(this.doc), update])
+        .length;
+      if (exact > this.maxRoomBytes) throw new RoomTooLargeError();
+      this.sizeEstimate = exact;
+      return;
+    }
+    this.sizeEstimate += update.length;
+  }
+
   broadcast(message: Uint8Array): void {
     for (const conn of this.conns.keys()) send(conn, message);
   }
@@ -185,6 +220,7 @@ export class Room {
 
   private applySnapshot(row: Uint8Array | null): LoadOutcome {
     if (row === null) return "ready";
+    this.sizeEstimate = row.length;
     try {
       // Validate on a scratch doc first, so a row that throws partway
       // through leaves the room's doc empty.
@@ -217,6 +253,7 @@ export class Room {
   private async saveSnapshot(store: BoardStore): Promise<void> {
     const state = Y.encodeStateAsUpdate(this.doc);
     await store.save(this.id, state);
+    this.sizeEstimate = state.length;
     this.log(`saved room ${this.id} (${state.length} bytes)`);
   }
 
@@ -258,6 +295,7 @@ export class RoomRegistry {
     loadTimeoutMs = LOAD_TIMEOUT_MS,
     saveDebounceMs = SAVE_DEBOUNCE_MS,
     saveMaxWaitMs = SAVE_MAX_WAIT_MS,
+    maxRoomBytes = MAX_ROOM_BYTES,
     log = (line) => console.warn(line),
   }: { idleMs?: number } & RoomOptions = {}) {
     this.idleMs = idleMs;
@@ -266,6 +304,7 @@ export class RoomRegistry {
       loadTimeoutMs,
       saveDebounceMs,
       saveMaxWaitMs,
+      maxRoomBytes,
       log,
     };
   }
