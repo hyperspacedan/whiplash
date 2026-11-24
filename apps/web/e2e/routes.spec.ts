@@ -32,10 +32,18 @@ test("a legacy /?room= link with an invalid id lands on the landing", async ({ p
   await expect(page.getByRole("button", { name: "New board" })).toBeVisible();
 });
 
-test("an invalid board id shows the 404 with a way to start a new board", async ({ page }) => {
+test("an invalid board id shows the board 404 with a way to start a new board", async ({ page }) => {
   const response = await page.goto("/board/bad%20id");
   expect(response?.status()).toBe(404);
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("not found");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Board not found");
+  await page.getByRole("button", { name: "New board" }).click();
+  await expect(page).toHaveURL(BOARD_URL);
+});
+
+test("an unknown URL shows the generic 404 with a way to start a new board", async ({ page }) => {
+  const response = await page.goto("/nope");
+  expect(response?.status()).toBe(404);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Page not found");
   await page.getByRole("button", { name: "New board" }).click();
   await expect(page).toHaveURL(BOARD_URL);
 });
