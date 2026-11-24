@@ -1,5 +1,5 @@
 import http from "node:http";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { type RawData, WebSocket, WebSocketServer } from "ws";
 import { removeAwarenessStates } from "y-protocols/awareness";
 import {
@@ -9,6 +9,7 @@ import {
   parseRoomFromPath,
   send,
 } from "./protocol.js";
+import { SHUTDOWN_FLUSH_MS } from "./persistence/saver.js";
 import type { BoardStore } from "./persistence/store.js";
 import { type Room, RoomRegistry } from "./rooms.js";
 
@@ -35,15 +36,25 @@ export interface WsServerOptions {
   heartbeatMs?: number;
   /** Receives one short line per rejected message or failed load. Defaults to console.warn. */
   log?: (line: string) => void;
-  /** Absent or null: every room runs in memory, unpersisted. */
+  /** Absent or null: every room runs in memory, unpersisted. The server closes it on close(). */
   store?: BoardStore | null;
   loadTimeoutMs?: number;
+  saveDebounceMs?: number;
+  saveMaxWaitMs?: number;
+  /** How long close() waits for dirty rooms to save. */
+  shutdownFlushMs?: number;
 }
 
 export interface WsServer {
   port: number;
   rooms: RoomRegistry;
-  close(): Promise<void>;
+  /**
+   * Stops accepting, drains connections, flushes dirty rooms, then closes
+   * the store. `fast` skips the rest of the close grace (sockets are
+   * terminated); the flush still runs to its deadline. Repeated calls share
+   * one shutdown.
+   */
+  close(options?: { fast?: boolean }): Promise<void>;
 }
 
 function toBytes(data: RawData): Uint8Array {
@@ -75,17 +86,24 @@ export async function createWsServer({
   log = (line) => console.warn(line),
   store = null,
   loadTimeoutMs,
+  saveDebounceMs,
+  saveMaxWaitMs,
+  shutdownFlushMs = SHUTDOWN_FLUSH_MS,
 }: WsServerOptions): Promise<WsServer> {
   const rooms = new RoomRegistry({
     idleMs: roomIdleMs,
     store,
     loadTimeoutMs,
+    saveDebounceMs,
+    saveMaxWaitMs,
     log,
   });
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD });
   /** Whether each connection has answered the last heartbeat ping. */
   const alive = new WeakMap<WebSocket, boolean>();
   let closing: Promise<void> | null = null;
+  /** Set by close({ fast: true }): sockets are terminated without a grace. */
+  let fast = false;
 
   const server = http.createServer((req, res) => {
     if (req.method === "GET" && req.url === "/health") {
@@ -100,7 +118,8 @@ export async function createWsServer({
   server.on("upgrade", (req, socket, head) => {
     if (closing) {
       socket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
-      socket.destroy();
+      // Destroys once the response is written, so it reaches the client.
+      (socket as Socket).destroySoon();
       return;
     }
     const roomId = roomFromRequest(req);
@@ -175,8 +194,9 @@ export async function createWsServer({
       if (controlled && controlled.size > 0) {
         removeAwarenessStates(room.awareness, [...controlled], null);
       }
-      // A no-op for a room that was already discarded.
-      rooms.release(room);
+      // A no-op for a room that was already discarded. During shutdown,
+      // flushAll saves the room instead, so it is counted there.
+      if (!closing) rooms.release(room);
     });
 
     if (queue === null) {
@@ -219,6 +239,7 @@ export async function createWsServer({
   } catch (err) {
     wss.close();
     rooms.destroy();
+    await closeStore();
     throw err;
   }
 
@@ -240,7 +261,10 @@ export async function createWsServer({
   function closeConn(conn: WebSocket): Promise<void> {
     if (conn.readyState === WebSocket.CLOSED) return Promise.resolve();
     return new Promise((resolve) => {
-      const force = setTimeout(() => conn.terminate(), CLOSE_GRACE_MS);
+      const force = setTimeout(
+        () => conn.terminate(),
+        fast ? 0 : CLOSE_GRACE_MS,
+      );
       conn.once("close", () => {
         clearTimeout(force);
         resolve();
@@ -264,13 +288,28 @@ export async function createWsServer({
     await new Promise<void>((resolve) => wss.close(() => resolve()));
     server.closeAllConnections();
     await httpClosed;
+    const { flushed, missed } = await rooms.flushAll(shutdownFlushMs);
+    log(`ws-server: shutdown flushed ${flushed}, missed ${missed}`);
     rooms.destroy();
+    await closeStore();
+  }
+
+  async function closeStore(): Promise<void> {
+    try {
+      await store?.close();
+    } catch (err) {
+      log(`ws-server: closing the store failed: ${describeError(err)}`);
+    }
   }
 
   return {
     port: (server.address() as AddressInfo).port,
     rooms,
-    close() {
+    close(options = {}) {
+      if (options.fast && !fast) {
+        fast = true;
+        for (const conn of wss.clients) conn.terminate();
+      }
       closing ??= shutdown();
       return closing;
     },

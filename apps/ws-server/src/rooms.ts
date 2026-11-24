@@ -1,6 +1,13 @@
+import { setTimeout as delay } from "node:timers/promises";
 import type { WebSocket } from "ws";
 import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
+import {
+  RoomSaver,
+  SAVE_DEBOUNCE_MS,
+  SAVE_MAX_WAIT_MS,
+  SAVE_RETRY_MIN_MS,
+} from "./persistence/saver.js";
 import type { BoardStore } from "./persistence/store.js";
 import { encodeAwareness, encodeDocUpdate, send } from "./protocol.js";
 
@@ -21,6 +28,8 @@ export type LoadOutcome = "ready" | "unpersisted" | "failed";
 export interface RoomOptions {
   store?: BoardStore | null;
   loadTimeoutMs?: number;
+  saveDebounceMs?: number;
+  saveMaxWaitMs?: number;
   log?: (line: string) => void;
 }
 
@@ -45,6 +54,10 @@ export class Room {
 
   private readonly store: BoardStore | null;
   private readonly log: (line: string) => void;
+  private readonly saveDebounceMs: number;
+  private readonly saveMaxWaitMs: number;
+  /** Present only once the room is persisted. */
+  private saver: RoomSaver | null = null;
   private readonly settled: Promise<LoadOutcome>;
   /** Bumped whenever a pending load stops counting, so its late result is ignored. */
   private loadGeneration = 0;
@@ -56,6 +69,8 @@ export class Room {
     {
       store = null,
       loadTimeoutMs = LOAD_TIMEOUT_MS,
+      saveDebounceMs = SAVE_DEBOUNCE_MS,
+      saveMaxWaitMs = SAVE_MAX_WAIT_MS,
       log = (line) => console.warn(line),
     }: RoomOptions = {},
   ) {
@@ -67,11 +82,14 @@ export class Room {
     this.conns = new Map();
     this.store = store;
     this.log = log;
+    this.saveDebounceMs = saveDebounceMs;
+    this.saveMaxWaitMs = saveMaxWaitMs;
 
     this.doc.on("update", (update: Uint8Array, origin: unknown) => {
       // The snapshot lands before any connection has synced; each one gets
       // it in the sync exchange instead.
       if (origin === PERSISTENCE_ORIGIN) return;
+      this.saver?.markDirty();
       this.broadcast(encodeDocUpdate(update));
     });
 
@@ -108,12 +126,23 @@ export class Room {
     return this.settled;
   }
 
+  /** Whether the room has changes not yet saved, including a save in flight. */
+  get dirty(): boolean {
+    return this.saver?.dirty ?? false;
+  }
+
+  /** Saves now if dirty; resolves true once nothing is left unsaved. */
+  flush(): Promise<boolean> {
+    return this.saver?.flush() ?? Promise.resolve(true);
+  }
+
   broadcast(message: Uint8Array): void {
     for (const conn of this.conns.keys()) send(conn, message);
   }
 
   destroy(): void {
     this.settle("failed");
+    this.saver?.dispose();
     this.awareness.destroy();
     this.doc.destroy();
   }
@@ -184,6 +213,13 @@ export class Room {
     return "ready";
   }
 
+  /** The one place a room's state is written to the store. */
+  private async saveSnapshot(store: BoardStore): Promise<void> {
+    const state = Y.encodeStateAsUpdate(this.doc);
+    await store.save(this.id, state);
+    this.log(`saved room ${this.id} (${state.length} bytes)`);
+  }
+
   /** Settles a pending load once; any later result for it is ignored. */
   private settle(outcome: LoadOutcome): void {
     const resolve = this.resolveSettled;
@@ -193,13 +229,26 @@ export class Room {
     clearTimeout(this.loadTimer);
     // A failed room is discarded and never saved.
     this.state = outcome === "ready" ? "ready" : "unpersisted";
+    const store = this.store;
+    if (this.state === "ready" && store) {
+      this.saver = new RoomSaver({
+        save: () => this.saveSnapshot(store),
+        debounceMs: this.saveDebounceMs,
+        maxWaitMs: this.saveMaxWaitMs,
+        log: (line) => this.log(`ws-server: room ${this.id}: ${line}`),
+      });
+    }
     resolve(outcome);
   }
 }
 
 export class RoomRegistry {
   private readonly rooms = new Map<string, Room>();
-  private readonly dropTimers = new Map<Room, NodeJS.Timeout>();
+  /**
+   * Each room's pending drop. An entry stays while the drop awaits its
+   * flush, so a rejoin (which removes it) cancels the drop.
+   */
+  private readonly drops = new Map<Room, { timer?: NodeJS.Timeout }>();
   private readonly idleMs: number;
   private readonly roomOptions: RoomOptions;
 
@@ -207,10 +256,18 @@ export class RoomRegistry {
     idleMs = ROOM_IDLE_MS,
     store = null,
     loadTimeoutMs = LOAD_TIMEOUT_MS,
+    saveDebounceMs = SAVE_DEBOUNCE_MS,
+    saveMaxWaitMs = SAVE_MAX_WAIT_MS,
     log = (line) => console.warn(line),
   }: { idleMs?: number } & RoomOptions = {}) {
     this.idleMs = idleMs;
-    this.roomOptions = { store, loadTimeoutMs, log };
+    this.roomOptions = {
+      store,
+      loadTimeoutMs,
+      saveDebounceMs,
+      saveMaxWaitMs,
+      log,
+    };
   }
 
   get size(): number {
@@ -234,19 +291,12 @@ export class RoomRegistry {
     return room;
   }
 
-  /** Schedules the room's drop once it has no connections left. */
+  /** Flushes the room and schedules its drop once it has no connections left. */
   release(room: Room): void {
     if (room.conns.size > 0 || this.rooms.get(room.id) !== room) return;
     this.cancelDrop(room);
-    this.dropTimers.set(
-      room,
-      setTimeout(() => {
-        this.dropTimers.delete(room);
-        if (room.conns.size > 0) return;
-        this.rooms.delete(room.id);
-        room.destroy();
-      }, this.idleMs),
-    );
+    void room.flush();
+    this.armDrop(room);
   }
 
   /** Removes the room from the registry and destroys it; a no-op once it is gone. */
@@ -257,18 +307,91 @@ export class RoomRegistry {
     room.destroy();
   }
 
+  /**
+   * Saves every dirty room, retrying failures, until each is clean or the
+   * deadline passes. Rooms that were clean already count in neither total.
+   */
+  async flushAll(
+    deadlineMs: number,
+  ): Promise<{ flushed: number; missed: number }> {
+    const dirty = [...this.rooms.values()].filter((room) => room.dirty);
+    if (dirty.length === 0) return { flushed: 0, missed: 0 };
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(), deadlineMs);
+    const expired = new Promise<false>((resolve) =>
+      deadline.signal.addEventListener("abort", () => resolve(false), {
+        once: true,
+      }),
+    );
+    try {
+      const results = await Promise.all(
+        dirty.map((room) =>
+          Promise.race([flushUntilClean(room, deadline.signal), expired]),
+        ),
+      );
+      const flushed = results.filter(Boolean).length;
+      return { flushed, missed: results.length - flushed };
+    } finally {
+      clearTimeout(timer);
+      deadline.abort();
+    }
+  }
+
   /** Cancels every pending drop and destroys every room. */
   destroy(): void {
-    for (const timer of this.dropTimers.values()) clearTimeout(timer);
-    this.dropTimers.clear();
+    for (const { timer } of this.drops.values()) clearTimeout(timer);
+    this.drops.clear();
     for (const room of this.rooms.values()) room.destroy();
     this.rooms.clear();
   }
 
-  private cancelDrop(room: Room): void {
-    const timer = this.dropTimers.get(room);
-    if (timer === undefined) return;
-    clearTimeout(timer);
-    this.dropTimers.delete(room);
+  private armDrop(room: Room): void {
+    const drop: { timer?: NodeJS.Timeout } = {};
+    drop.timer = setTimeout(() => void this.drop(room, drop), this.idleMs);
+    this.drops.set(room, drop);
   }
+
+  /**
+   * Removes an idle room once nothing in it is left unsaved. A room still
+   * dirty after its flush (a failing store) is kept and checked again later;
+   * a loading room has nothing to save and goes at once.
+   */
+  private async drop(room: Room, drop: { timer?: NodeJS.Timeout }): Promise<void> {
+    drop.timer = undefined;
+    if (room.conns.size > 0) {
+      this.drops.delete(room);
+      return;
+    }
+    const clean = await room.flush();
+    // A rejoin, discard or destroy during the flush removed this drop.
+    if (this.drops.get(room) !== drop) return;
+    this.drops.delete(room);
+    if (room.conns.size > 0 || this.rooms.get(room.id) !== room) return;
+    if (!clean) {
+      this.armDrop(room);
+      return;
+    }
+    this.rooms.delete(room.id);
+    room.destroy();
+  }
+
+  private cancelDrop(room: Room): void {
+    const drop = this.drops.get(room);
+    if (drop === undefined) return;
+    clearTimeout(drop.timer);
+    this.drops.delete(room);
+  }
+}
+
+/** Flushes until the room is clean, pausing between failed attempts; false once aborted. */
+async function flushUntilClean(room: Room, signal: AbortSignal): Promise<boolean> {
+  while (!signal.aborted) {
+    if (await room.flush()) return true;
+    try {
+      await delay(SAVE_RETRY_MIN_MS, undefined, { signal });
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
