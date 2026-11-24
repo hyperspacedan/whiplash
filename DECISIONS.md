@@ -457,3 +457,4 @@ A log of non-obvious technical decisions: what the situation was, what was caugh
 - **The lock file lives inside the PGlite data dir** (`whiplash.lock`) and is released on `close()`; a dead pid (ESRCH) or unparsable content is taken over.
 - **`DrizzleStore.rowTimes()` is a test-only method** on the concrete class, not on `BoardStore`.
 **Why:** Keeps the interface minimal while letting tests assert `created_at`/`updated_at`.
+- **Lock staleness (Task 1 fix).** A lock holding our own pid is stale unless this process holds that dir (pid reuse after a crash in a container). A lock with empty or unparseable content is stale only when older than 2 s by mtime, which narrows the create-then-write race.

@@ -33,4 +33,19 @@ describe("acquireDirLock", () => {
     );
     lock.release();
   });
+
+  it("takes over a lock holding our own pid when this process does not hold the dir", () => {
+    fs.writeFileSync(path.join(dir, "whiplash.lock"), String(process.pid));
+    const lock = acquireDirLock(dir);
+    lock.release();
+  });
+
+  it("respects a fresh empty lock file but takes over an old one", () => {
+    const file = path.join(dir, "whiplash.lock");
+    fs.writeFileSync(file, "");
+    expect(() => acquireDirLock(dir)).toThrow(DirLockedError);
+    const old = new Date(Date.now() - 10_000);
+    fs.utimesSync(file, old, old);
+    acquireDirLock(dir).release();
+  });
 });
