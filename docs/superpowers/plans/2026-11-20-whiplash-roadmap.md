@@ -67,4 +67,4 @@
 - **Phase 5:** an in-flight save of a room that `flushAll` counted as missed can outlive `store.close()`. Await or abandon it explicitly before closing the store.
 - **Phase 5:** the pool's `'error'` handler swallows idle-client errors without a log line. Log them (redacted).
 - **Phase 5:** an unreachable Postgres's reason shows drizzle's "Failed query" or an empty `AggregateError`. Read `err.cause` / `err.code` (and an `AggregateError`'s `errors`) for the real reason.
-- **Phase 5:** shutdown saves a room twice against a failing store (the release flush and then `flushAll`). Skip rooms whose flush is already in flight or failing.
+- **Phase 5:** against a failing store, shutdown saves a room twice (reported by the Phase 4 final review). Once the shutdown flush starts, it should be the only writer for each room.
