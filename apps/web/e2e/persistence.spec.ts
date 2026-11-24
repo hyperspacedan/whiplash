@@ -107,8 +107,12 @@ async function waitForSettledSave(srv: PersistServer, room: string, since: numbe
   }
 }
 
-test("a board survives a ws-server restart", async ({ page }) => {
+test("a board survives a ws-server restart", async ({ browser }) => {
   const srv = await start();
+  // Its own context, closed before the stop: no client may hold the doc across the restart, or
+  // its reconnect would re-seed the new server and the check would pass without persistence.
+  const context = await browser.newContext();
+  const page = await context.newPage();
   await newBoard(page);
   await expect(connection(page)).toHaveAttribute("data-status", "connected");
   const room = roomOf(page);
@@ -123,17 +127,21 @@ test("a board survives a ws-server restart", async ({ page }) => {
   const topology = await exportJson(page);
   const cards = await critiqueCards(page);
   expect(cards.length).toBeGreaterThan(0);
+  await context.close();
 
   const out = await stop();
   // The debounced save had persisted everything, so the shutdown flush had nothing to write.
-  expect(out).toContain("flushed 0");
+  expect(out).toContain("flushed 0, missed 0");
 
   await start();
-  await page.reload();
-  await expect(connection(page)).toHaveAttribute("data-status", "connected");
-  await expect(nodes(page)).toHaveCount(2);
-  await expect.poll(() => critiqueCards(page)).toEqual(cards);
-  expect(await exportJson(page)).toEqual(topology);
+  const fresh = await openRoom(browser, room);
+  try {
+    await expect(nodes(fresh.page)).toHaveCount(2);
+    await expect.poll(() => critiqueCards(fresh.page)).toEqual(cards);
+    expect(await exportJson(fresh.page)).toEqual(topology);
+  } finally {
+    await fresh.context.close();
+  }
 });
 
 test("an edit made while the server is down merges on reconnect", async ({ page, browser }) => {

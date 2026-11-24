@@ -42,9 +42,16 @@ export async function startPersistServer(opts: { dataDir: string }): Promise<Per
   let stderr = "";
   child.stdout.setEncoding("utf8").on("data", (s: string) => (stdout += s));
   child.stderr.setEncoding("utf8").on("data", (s: string) => (stderr += s));
-  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  // 'close', not 'exit': it fires once stdio has drained, so the last shutdown line is in `stdout`.
+  const exited = new Promise<void>((resolve) => child.once("close", () => resolve()));
   let running = true;
-  void exited.then(() => (running = false));
+  // A worker that dies hard must not leave the port or the PGlite lock held.
+  const killOnExit = () => child.kill("SIGKILL");
+  process.once("exit", killOnExit);
+  void exited.then(() => {
+    running = false;
+    process.off("exit", killOnExit);
+  });
 
   const describe = () => `stdout:\n${stdout}\nstderr:\n${stderr}`;
 
