@@ -220,7 +220,6 @@ export class Room {
 
   private applySnapshot(row: Uint8Array | null): LoadOutcome {
     if (row === null) return "ready";
-    this.sizeEstimate = row.length;
     try {
       // Validate on a scratch doc first, so a row that throws partway
       // through leaves the room's doc empty.
@@ -246,14 +245,17 @@ export class Room {
       );
       return "unpersisted";
     }
+    this.sizeEstimate = row.length;
     return "ready";
   }
 
   /** The one place a room's state is written to the store. */
   private async saveSnapshot(store: BoardStore): Promise<void> {
+    const before = this.sizeEstimate;
     const state = Y.encodeStateAsUpdate(this.doc);
     await store.save(this.id, state);
-    this.sizeEstimate = state.length;
+    // Updates admitted while the save was in flight are not in `state`.
+    this.sizeEstimate = state.length + (this.sizeEstimate - before);
     this.log(`saved room ${this.id} (${state.length} bytes)`);
   }
 

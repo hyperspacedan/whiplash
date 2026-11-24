@@ -120,13 +120,39 @@ describe("room size cap", () => {
     const row = textUpdate("stored", 2 * MIB);
     const store = new MemoryStore();
     store.rows.set("full", row);
-    const { port } = await startServer({ store });
+    const { port, rooms } = await startServer({ store });
 
     const a = rawClient(port, "full");
     await opened(a);
     const code = closed(a);
     a.send(encodeDocUpdate(textUpdate("big", 3 * MIB)));
     expect(await code).toBe(CLOSE_ROOM_TOO_LARGE);
+    expect(rooms.get("full").doc.getText("big").length).toBe(0);
+  });
+
+  it("keeps counting updates admitted while a save is in flight", async () => {
+    const store = new MemoryStore();
+    store.saveDelayMs = 300;
+    const { port, rooms } = await startServer({
+      store,
+      maxRoomBytes: 64 * 1024,
+      saveDebounceMs: 10,
+      saveMaxWaitMs: 50,
+    });
+    const a = rawClient(port, "flight");
+    await opened(a);
+    a.send(encodeDocUpdate(textUpdate("one", 30 * 1024)));
+    // Past the debounce, so the first save is now in flight.
+    await new Promise((r) => setTimeout(r, 100));
+    a.send(encodeDocUpdate(textUpdate("two", 20 * 1024)));
+    await waitFor(() => rooms.get("flight").doc.getText("two").length > 0);
+    await waitFor(() => store.rows.has("flight"));
+    await new Promise((r) => setTimeout(r, 20));
+
+    const code = closed(a);
+    a.send(encodeDocUpdate(textUpdate("three", 20 * 1024)));
+    expect(await code).toBe(CLOSE_ROOM_TOO_LARGE);
+    expect(rooms.get("flight").doc.getText("three").length).toBe(0);
   });
 
   it("also checks messages queued while the room loads", async () => {
