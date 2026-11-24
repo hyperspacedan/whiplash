@@ -180,9 +180,10 @@ point `DATABASE_URL` at a real server locally (design §5.1).
   - testing;
   - a link to DECISIONS.md;
   - license.
-- **LICENSE:** MIT, "Copyright (c) 2026 Whiplash contributors". *My call:* the user's
-  name isn't in the repo, and their account handle shouldn't be guessed into a legal
-  notice. The user can change it.
+- **LICENSE:** MIT, "Copyright (c) 2026 Danny Thomas" (the user's choice).
+- **Area selection:** no new mode. Shift + drag already box-selects (React Flow's default,
+  nodes fully inside the box), and the user confirmed that covers it. The README's usage
+  section lists it with the other canvas gestures (pan, zoom, connect, undo/redo).
 - **CI** (`.github/workflows/ci.yml`):
   - triggers: push to main and pull requests;
   - Node from `.nvmrc`;
