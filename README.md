@@ -57,7 +57,7 @@ Copy `.env.example` as a reference. Every variable is optional.
 | `WS_URL` | web | The sync server the browser connects to (`ws://` or `wss://`). Default `ws://localhost:1234`. Read at request time, so one build works against any server. An invalid value falls back to the default. |
 | `WS_PORT` | ws-server | Port the sync server listens on. Default `1234`. |
 | `DATABASE_URL` | ws-server | Postgres connection string. Empty or unset means embedded PGlite. |
-| `WHIPLASH_DATA_DIR` | ws-server | PGlite data directory. Default `apps/ws-server/.data/pglite`. |
+| `WHIPLASH_DATA_DIR` | ws-server | PGlite data directory. Leave unset for the default (`apps/ws-server/.data/pglite`); to move it, set an absolute path, because a relative one resolves against the cwd (`apps/ws-server` under npm). |
 | `ANTHROPIC_API_KEY` | web | Key for the server's default Anthropic critic. |
 | `OPENAI_API_KEY`, `OPENAI_BASE_URL` | web | Key and base URL for an OpenAI-compatible default critic. |
 | `CRITIC_DEFAULT_PROVIDER` | web | `anthropic`, `openai` or `rules`. Default `rules`. |
@@ -119,8 +119,8 @@ Layout: `apps/web` (Next.js app and critic API) and `apps/ws-server` (WebSocket 
 A deterministic rules engine runs in every browser against the shared document and flags
 problems such as single points of failure, unbounded traffic, cycles, over-capacity nodes and
 missing observability. Findings come with a one-click fix where one exists. With a provider
-configured, **Run critique** in the top bar also asks an AI for further issues. The AI can only propose changes from a closed set of patches, which are validated
-twice before they apply.
+configured, **Run critique** in the top bar also asks an AI for further issues. The AI can only
+propose changes from a closed set of patches, which are validated twice before they apply.
 
 Providers:
 

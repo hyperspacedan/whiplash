@@ -23,6 +23,8 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
+      # Drives the store contract tests and the persistence e2e (its own 1335 server). The main
+      # 1334 e2e server deliberately runs on a temp PGlite dir (see playwright.config.ts).
       DATABASE_URL: postgres://whiplash:whiplash@localhost:5432/whiplash
     steps:
       - uses: actions/checkout@v4
