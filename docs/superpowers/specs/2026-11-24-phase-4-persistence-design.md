@@ -227,8 +227,10 @@ point `DATABASE_URL` at a real server locally (design §5.1).
      - waits for the save: the spawned server runs with short env overrides
        (`WS_SAVE_DEBOUNCE_MS=500`, `WS_SAVE_MAX_WAIT_MS=2000`) and logs one line per save
        (`saved room <id> (<n> bytes)`), which the test waits for on stdout;
-     - **SIGKILLs** the server (so the test proves the debounced save, not the shutdown
-       flush) and restarts it;
+     - stops the server with SIGTERM and asserts its shutdown log says `flushed 0`, which
+       proves the debounced save had already persisted everything (not the shutdown flush).
+       SIGTERM rather than SIGKILL, so the test doesn't depend on PGlite crash recovery.
+       It then restarts the server;
      - reloads, and the exported topology plus the critique panel are identical.
   2. **Mid-session reconnect:** with the page open, restart the server, make an edit while
      it's offline, and the status goes connected → offline/reconnecting → connected. The
