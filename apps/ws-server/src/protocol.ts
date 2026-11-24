@@ -10,6 +10,9 @@ import { readSyncMessage, writeSyncStep1, writeUpdate } from "y-protocols/sync";
 import type * as Y from "yjs";
 import type { Room } from "./rooms.js";
 
+const syncStep2 = 1;
+const syncUpdate = 2;
+
 /** Wire message types, as used by y-websocket. */
 export const messageSync = 0;
 export const messageAwareness = 1;
@@ -75,6 +78,13 @@ export function handleMessage(
   const type = decoding.readVarUint(decoder);
   switch (type) {
     case messageSync: {
+      // Peek at the payload so an oversized update is refused before applying.
+      const peek = decoding.createDecoder(data);
+      decoding.readVarUint(peek);
+      const syncType = decoding.readVarUint(peek);
+      if (syncType === syncStep2 || syncType === syncUpdate) {
+        room.admitUpdate(decoding.readVarUint8Array(peek));
+      }
       const encoder = encoding.createEncoder();
       encoding.writeVarUint(encoder, messageSync);
       // `conn` is the transaction origin. A bad update is rethrown instead

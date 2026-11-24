@@ -1,11 +1,11 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { centre, dragToCanvas } from "./helpers";
+import { centre, dragToCanvas, newBoard } from "./helpers";
 
 const nodes = (page: Page) => page.getByTestId("node");
 const box = async (l: Locator) => (await l.boundingBox())!;
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  await newBoard(page);
   await expect(page.locator(".react-flow")).toBeVisible();
 });
 

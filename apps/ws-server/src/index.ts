@@ -1,3 +1,4 @@
+import { openStore, resolveDataDir } from "./persistence/store.js";
 import { parsePort } from "./port.js";
 import { createWsServer } from "./server.js";
 
@@ -7,19 +8,52 @@ if (port === null) {
   process.exit(1);
 }
 
-const server = await createWsServer({ port });
-console.log(`ws-server listening on ${server.port}`);
-
-let stopping = false;
-async function shutdown(): Promise<void> {
-  if (stopping) {
-    // A second signal means "stop now", without waiting for clients.
-    process.exit(1);
-  }
-  stopping = true;
-  await server.close();
-  process.exit(0);
+/** A positive integer from the environment, or undefined for the default. */
+function positiveInt(value: string | undefined): number | undefined {
+  if (value === undefined || !/^\d+$/.test(value)) return undefined;
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n > 0 ? n : undefined;
 }
 
-process.on("SIGINT", () => void shutdown());
-process.on("SIGTERM", () => void shutdown());
+// Every line goes to stdout, so one stream carries saves and shutdown.
+const log = (line: string) => console.log(line);
+
+const opened = await openStore(process.env);
+if (!opened.ok && opened.code === "locked") {
+  // Running unpersisted beside the holder would quietly save nothing; refuse instead.
+  console.error(
+    `another ws-server is using ${resolveDataDir(process.env.WHIPLASH_DATA_DIR)}; stop it or set WHIPLASH_DATA_DIR`,
+  );
+  process.exit(1);
+}
+if (opened.ok) {
+  // Never the URL: it may carry credentials.
+  log(
+    opened.kind === "postgres"
+      ? "persistence: postgres"
+      : `persistence: pglite at ${resolveDataDir(process.env.WHIPLASH_DATA_DIR)}`,
+  );
+} else {
+  // The reason is already redacted by openStore; kept to one line.
+  log(`PERSISTENCE DISABLED: ${opened.reason.replace(/\s+/g, " ").trim()}`);
+}
+
+const server = await createWsServer({
+  port,
+  log,
+  store: opened.ok ? opened.store : null,
+  saveDebounceMs: positiveInt(process.env.WS_SAVE_DEBOUNCE_MS),
+  saveMaxWaitMs: positiveInt(process.env.WS_SAVE_MAX_WAIT_MS),
+});
+log(`ws-server listening on ${server.port}`);
+
+let signals = 0;
+function onSignal(): void {
+  signals++;
+  if (signals >= 3) process.exit(1);
+  // A second signal skips the close grace; the flush still runs to its deadline.
+  void server.close({ fast: signals === 2 }).then(() => process.exit(0));
+}
+
+process.on("SIGINT", onSignal);
+process.on("SIGTERM", onSignal);

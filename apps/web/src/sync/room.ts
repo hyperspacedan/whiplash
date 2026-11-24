@@ -11,3 +11,8 @@ export function isValidRoomId(s: string): boolean {
 export function newRoomId(): string {
   return nanoid(10);
 }
+
+/** The editor route for a room. Callers pass a valid id (see isValidRoomId). */
+export function boardPath(roomId: string): string {
+  return `/board/${roomId}`;
+}

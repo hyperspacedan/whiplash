@@ -1,5 +1,5 @@
 import http from "node:http";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { type RawData, WebSocket, WebSocketServer } from "ws";
 import { removeAwarenessStates } from "y-protocols/awareness";
 import {
@@ -9,7 +9,9 @@ import {
   parseRoomFromPath,
   send,
 } from "./protocol.js";
-import { type Room, RoomRegistry } from "./rooms.js";
+import { SHUTDOWN_FLUSH_MS } from "./persistence/saver.js";
+import type { BoardStore } from "./persistence/store.js";
+import { type Room, RoomRegistry, RoomTooLargeError } from "./rooms.js";
 
 export const MAX_PAYLOAD = 5 * 1024 * 1024;
 export const HEARTBEAT_MS = 30_000;
@@ -21,20 +23,42 @@ const MAX_REASON_LENGTH = 200;
 export const CLOSE_INVALID_ROOM = 4400;
 export const CLOSE_UNSUPPORTED = 1003;
 export const CLOSE_GOING_AWAY = 1001;
+/** A room would grow past its size cap. */
+export const CLOSE_ROOM_TOO_LARGE = 4413;
+/** Retryable: a room's load failed or timed out, or its pre-load queue overflowed. */
+export const CLOSE_TRY_AGAIN = 1013;
+
+/** Most messages one connection may send while its room is still loading. */
+export const MAX_QUEUED_MESSAGES = 256;
 
 export interface WsServerOptions {
   /** `0` picks a free port. */
   port: number;
   roomIdleMs?: number;
   heartbeatMs?: number;
-  /** Receives one short line per rejected message. Defaults to console.warn. */
+  /** Receives one short line per rejected message or failed load. Defaults to console.warn. */
   log?: (line: string) => void;
+  /** Absent or null: every room runs in memory, unpersisted. The server closes it on close(). */
+  store?: BoardStore | null;
+  loadTimeoutMs?: number;
+  saveDebounceMs?: number;
+  saveMaxWaitMs?: number;
+  /** Cap on a room's encoded size; tests lower it. */
+  maxRoomBytes?: number;
+  /** How long close() waits for dirty rooms to save. */
+  shutdownFlushMs?: number;
 }
 
 export interface WsServer {
   port: number;
   rooms: RoomRegistry;
-  close(): Promise<void>;
+  /**
+   * Stops accepting, drains connections, flushes dirty rooms, then closes
+   * the store. `fast` skips the rest of the close grace (sockets are
+   * terminated); the flush still runs to its deadline. Repeated calls share
+   * one shutdown.
+   */
+  close(options?: { fast?: boolean }): Promise<void>;
 }
 
 function toBytes(data: RawData): Uint8Array {
@@ -64,12 +88,28 @@ export async function createWsServer({
   roomIdleMs,
   heartbeatMs = HEARTBEAT_MS,
   log = (line) => console.warn(line),
+  store = null,
+  loadTimeoutMs,
+  saveDebounceMs,
+  saveMaxWaitMs,
+  maxRoomBytes,
+  shutdownFlushMs = SHUTDOWN_FLUSH_MS,
 }: WsServerOptions): Promise<WsServer> {
-  const rooms = new RoomRegistry(roomIdleMs);
+  const rooms = new RoomRegistry({
+    idleMs: roomIdleMs,
+    store,
+    loadTimeoutMs,
+    saveDebounceMs,
+    saveMaxWaitMs,
+    maxRoomBytes,
+    log,
+  });
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD });
   /** Whether each connection has answered the last heartbeat ping. */
   const alive = new WeakMap<WebSocket, boolean>();
   let closing: Promise<void> | null = null;
+  /** Set by close({ fast: true }): sockets are terminated without a grace. */
+  let fast = false;
 
   const server = http.createServer((req, res) => {
     if (req.method === "GET" && req.url === "/health") {
@@ -84,7 +124,8 @@ export async function createWsServer({
   server.on("upgrade", (req, socket, head) => {
     if (closing) {
       socket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
-      socket.destroy();
+      // Destroys once the response is written, so it reaches the client.
+      (socket as Socket).destroySoon();
       return;
     }
     const roomId = roomFromRequest(req);
@@ -102,15 +143,23 @@ export async function createWsServer({
   });
 
   function setupConnection(conn: WebSocket, room: Room): void {
+    // Registered at once, so release() and awareness cleanup work even for
+    // a connection that leaves while the room is still loading.
     room.conns.set(conn, new Set());
     alive.set(conn, true);
+    /** Messages received while the room loads; null once they are live. */
+    let queue: { data: RawData; isBinary: boolean }[] | null =
+      room.state === "loading" ? [] : null;
+    /** Set once this connection is being closed, so later messages are dropped. */
+    let rejected = false;
 
-    // ws emits 'error' for protocol violations (e.g. an oversized frame)
-    // and then closes the socket itself; cleanup happens on 'close'.
-    conn.on("error", () => {});
-    conn.on("pong", () => alive.set(conn, true));
+    function reject(code: number, reason: string): void {
+      rejected = true;
+      queue = null;
+      conn.close(code, reason);
+    }
 
-    conn.on("message", (data, isBinary) => {
+    function receive(data: RawData, isBinary: boolean): void {
       try {
         if (!isBinary) throw new Error("Text frames are not supported");
         handleMessage(room, conn, toBytes(data));
@@ -118,19 +167,70 @@ export async function createWsServer({
         log(
           `ws-server: closing a connection in room ${room.id}: ${describeError(err)}`,
         );
-        conn.close(CLOSE_UNSUPPORTED, "unsupported message");
+        if (err instanceof RoomTooLargeError) {
+          reject(CLOSE_ROOM_TOO_LARGE, "room too large");
+          return;
+        }
+        reject(CLOSE_UNSUPPORTED, "unsupported message");
       }
+    }
+
+    // ws emits 'error' for protocol violations (e.g. an oversized frame)
+    // and then closes the socket itself; cleanup happens on 'close'.
+    conn.on("error", () => {});
+    conn.on("pong", () => alive.set(conn, true));
+
+    conn.on("message", (data, isBinary) => {
+      if (rejected) return;
+      if (queue === null) {
+        receive(data, isBinary);
+        return;
+      }
+      if (queue.length >= MAX_QUEUED_MESSAGES) {
+        log(
+          `ws-server: closing a connection in room ${room.id}: more than ${MAX_QUEUED_MESSAGES} messages while loading`,
+        );
+        reject(CLOSE_TRY_AGAIN, "try again later");
+        return;
+      }
+      queue.push({ data, isBinary });
     });
 
     conn.on("close", () => {
+      rejected = true;
+      queue = null;
       const controlled = room.conns.get(conn);
       room.conns.delete(conn);
       if (controlled && controlled.size > 0) {
         removeAwarenessStates(room.awareness, [...controlled], null);
       }
-      rooms.release(room);
+      // A no-op for a room that was already discarded. During shutdown,
+      // flushAll saves the room instead, so it is counted there.
+      if (!closing) rooms.release(room);
     });
 
+    if (queue === null) {
+      sendInitialState(conn, room);
+      return;
+    }
+    void room.whenSettled().then((outcome) => {
+      if (rejected) return;
+      if (outcome === "failed") {
+        reject(CLOSE_TRY_AGAIN, "try again later");
+        return;
+      }
+      const pending = queue ?? [];
+      queue = null;
+      sendInitialState(conn, room);
+      for (const { data, isBinary } of pending) {
+        if (rejected) break;
+        receive(data, isBinary);
+      }
+    });
+  }
+
+  /** Sync step 1 plus a snapshot of everyone's awareness state. */
+  function sendInitialState(conn: WebSocket, room: Room): void {
     send(conn, encodeSyncStep1(room.doc));
     const states = room.awareness.getStates();
     if (states.size > 0) {
@@ -149,6 +249,7 @@ export async function createWsServer({
   } catch (err) {
     wss.close();
     rooms.destroy();
+    await closeStore();
     throw err;
   }
 
@@ -170,7 +271,10 @@ export async function createWsServer({
   function closeConn(conn: WebSocket): Promise<void> {
     if (conn.readyState === WebSocket.CLOSED) return Promise.resolve();
     return new Promise((resolve) => {
-      const force = setTimeout(() => conn.terminate(), CLOSE_GRACE_MS);
+      const force = setTimeout(
+        () => conn.terminate(),
+        fast ? 0 : CLOSE_GRACE_MS,
+      );
       conn.once("close", () => {
         clearTimeout(force);
         resolve();
@@ -194,13 +298,28 @@ export async function createWsServer({
     await new Promise<void>((resolve) => wss.close(() => resolve()));
     server.closeAllConnections();
     await httpClosed;
+    const { flushed, missed } = await rooms.flushAll(shutdownFlushMs);
+    log(`ws-server: shutdown flushed ${flushed}, missed ${missed}`);
     rooms.destroy();
+    await closeStore();
+  }
+
+  async function closeStore(): Promise<void> {
+    try {
+      await store?.close();
+    } catch (err) {
+      log(`ws-server: closing the store failed: ${describeError(err)}`);
+    }
   }
 
   return {
     port: (server.address() as AddressInfo).port,
     rooms,
-    close() {
+    close(options = {}) {
+      if (options.fast && !fast) {
+        fast = true;
+        for (const conn of wss.clients) conn.terminate();
+      }
       closing ??= shutdown();
       return closing;
     },

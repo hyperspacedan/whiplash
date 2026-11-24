@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { openRoom, twoClients } from "./helpers";
+import { importFile, openRoom, twoClients } from "./helpers";
 
 const SECRET = "sk-e2e-SECRET";
 const fixture = (n: string) => path.join(__dirname, "fixtures", n);
@@ -41,7 +41,7 @@ test("settings persist across reload and the key never reaches the doc or awaren
     await expect(a.getByTestId("settings-dialog")).toHaveCount(0);
 
     // Give the doc something to carry, then check the export and the peer's page.
-    await a.getByTestId("topbar-import-input").setInputFiles(fixture("gateway-postgres.json"));
+    await importFile(a, fixture("gateway-postgres.json"));
     await expect(nodesOf(b, "postgres")).toHaveCount(1);
     const [download] = await Promise.all([a.waitForEvent("download"), a.getByTestId("topbar-export").click()]);
     expect(readFileSync((await download.path())!, "utf8")).not.toContain(SECRET);
@@ -73,7 +73,7 @@ test("Escape closes the dialog without deleting the selected node", async ({ bro
   const room = `e2e-${Math.random().toString(36).slice(2, 10)}`;
   const { context, page } = await openRoom(browser, room);
   try {
-    await page.getByTestId("topbar-import-input").setInputFiles(fixture("gateway-postgres.json"));
+    await importFile(page, fixture("gateway-postgres.json"));
     await nodesOf(page, "postgres").getByTestId("node-subtitle").click();
     await expect(page.locator(".react-flow__node.selected")).toHaveCount(1);
 

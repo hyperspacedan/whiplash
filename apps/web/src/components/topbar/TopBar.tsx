@@ -11,7 +11,11 @@ import type { ConnectionStatus } from "../../sync/connectionStatus";
 import { useConnectionStatus } from "../../sync/useBoardDoc";
 import { RunCritiqueButton } from "../critique/RunCritiqueButton";
 import { PresenceStack } from "../presence/PresenceStack";
+import { usePresence } from "../../presence/usePresence";
+import type { Topology } from "../../domain/topology";
 import { useToast } from "../ui/ToastContext";
+import { ImportConfirm } from "./ImportConfirm";
+import { importConfirmText } from "./importConfirm";
 import { useBoard } from "../editor/BoardContext";
 
 const BTN =
@@ -77,7 +81,19 @@ export function TopBarActions({ onNewCustom, onRunCritique, onAnnounce, onOpenSe
   const { doc, undo, endGesture } = useBoard();
   const { canUndo, canRedo } = useUndoAvailability(undo);
   const fileRef = useRef<HTMLInputElement>(null);
+  const importBtnRef = useRef<HTMLButtonElement>(null);
   const show = useToast();
+  const { peers } = usePresence();
+  // A parsed file waiting on the confirm, with the head-count the user was shown (UI state, not diagram state).
+  const [pending, setPending] = useState<{ topology: Topology; others: number } | null>(null);
+
+  const applyImport = (topology: Topology) => {
+    endGesture();
+    loadTopology(doc, topology);
+    endGesture();
+    const n = topology.nodes.filter((x) => x.kind !== NOTE_KIND && x.kind !== GROUP_KIND).length;
+    show("success", `Imported ${n} component${n === 1 ? "" : "s"}`);
+  };
 
   const onImport = async (e: ChangeEvent<HTMLInputElement>) => {
     const input = e.currentTarget;
@@ -89,11 +105,11 @@ export function TopBarActions({ onNewCustom, onRunCritique, onAnnounce, onOpenSe
       show("error", r.error);
       return;
     }
-    endGesture();
-    loadTopology(doc, r.topology);
-    endGesture();
-    const n = r.topology.nodes.filter((x) => x.kind !== NOTE_KIND && x.kind !== GROUP_KIND).length;
-    show("success", `Imported ${n} component${n === 1 ? "" : "s"}`);
+    if (importConfirmText(peers.length) !== null) {
+      setPending({ topology: r.topology, others: peers.length });
+      return;
+    }
+    applyImport(r.topology);
   };
 
   const onShare = () => {
@@ -141,7 +157,7 @@ export function TopBarActions({ onNewCustom, onRunCritique, onAnnounce, onOpenSe
         <span className="hidden md:inline">Redo</span>
       </button>
       <span className="mx-1 h-5 w-px bg-border" aria-hidden />
-      <button type="button" data-testid="topbar-import" className={BTN} onClick={() => fileRef.current?.click()}>
+      <button ref={importBtnRef} type="button" data-testid="topbar-import" className={BTN} onClick={() => fileRef.current?.click()}>
         <Upload size={15} aria-hidden />
         Import JSON
       </button>
@@ -150,6 +166,15 @@ export function TopBarActions({ onNewCustom, onRunCritique, onAnnounce, onOpenSe
         Export JSON
       </button>
       <input ref={fileRef} data-testid="topbar-import-input" type="file" accept="application/json,.json" className="hidden" onChange={onImport} />
+      <ImportConfirm
+        text={pending ? importConfirmText(pending.others) : null}
+        returnFocusRef={importBtnRef}
+        onCancel={() => setPending(null)}
+        onImport={() => {
+          if (pending) applyImport(pending.topology);
+          setPending(null);
+        }}
+      />
     </>
   );
 }

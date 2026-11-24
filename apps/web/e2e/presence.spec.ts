@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { centre, dragToCanvas } from "./helpers";
+import { centre, dragToCanvas, newBoard, openBoard } from "./helpers";
 
 const avatars = (page: Page) => page.locator('[data-testid^="presence-avatar-"]');
 const cursors = (page: Page) => page.locator('[data-testid^="remote-cursor-"]');
@@ -8,7 +8,7 @@ const newRoom = () => `e2e-${Math.random().toString(36).slice(2, 10)}`;
 async function openRoom(browser: Browser, room: string) {
   const context = await browser.newContext();
   const page = await context.newPage();
-  await page.goto(`/?room=${room}`);
+  await openBoard(page, room);
   await expect(page.locator(".react-flow")).toBeVisible();
   await expect(page.getByTestId("topbar-connection")).toHaveAttribute("data-status", "connected");
   await expect(page.getByTestId("presence-self")).toBeVisible();
@@ -116,7 +116,7 @@ test("without sessionStorage, renaming keeps your colour for you and for peers",
   const page = await context.newPage();
   const b = await openRoom(browser, room);
   try {
-    await page.goto(`/?room=${room}`);
+    await openBoard(page, room);
     await expect(page.getByTestId("topbar-connection")).toHaveAttribute("data-status", "connected");
     const self = page.getByTestId("presence-self");
     const colour = await self.evaluate((el) => getComputedStyle(el).backgroundColor);
@@ -169,7 +169,7 @@ test("without a sync provider, presence shows only you and throws nothing", asyn
       }
     } as unknown as typeof WebSocket;
   });
-  await page.goto("/");
+  await newBoard(page);
   await expect(page.locator(".react-flow")).toBeVisible();
   await expect(page.getByTestId("topbar-connection")).toHaveAttribute("data-status", "offline");
   await expect(page.getByTestId("presence-self")).toBeVisible();

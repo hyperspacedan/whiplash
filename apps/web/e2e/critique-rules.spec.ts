@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
-import { twoClients } from "./helpers";
+import { importFile, twoClients } from "./helpers";
 
 const fixture = (n: string) => path.join(__dirname, "fixtures", n);
 const nodesOf = (page: Page, kind: string) => page.locator(`[data-testid=node][data-kind="${kind}"]`);
@@ -11,7 +11,7 @@ const SPOF = "spof:fx-db";
 const UNBOUNDED = "unbounded_traffic:fx-db,fx-gw";
 
 async function importGatewayPostgres(page: Page) {
-  await page.getByTestId("topbar-import-input").setInputFiles(fixture("gateway-postgres.json"));
+  await importFile(page, fixture("gateway-postgres.json"));
   await expect(nodesOf(page, "postgres")).toHaveCount(1);
 }
 
@@ -125,7 +125,7 @@ test("stale fix on an open card is disabled with a re-run hint", async ({ browse
   const { a, b, close } = await twoClients(browser);
   try {
     // Two parallel gateway→postgres edges: deleting one keeps the unbounded issue open.
-    await a.getByTestId("topbar-import-input").setInputFiles(fixture("gateway-postgres-twin-edges.json"));
+    await importFile(a, fixture("gateway-postgres-twin-edges.json"));
     await expect(a.getByTestId("edge")).toHaveCount(2);
     await expect(card(b, UNBOUNDED)).toHaveAttribute("data-status", "open");
     // The mock (server default under e2e) adds the AI source; its fix splits both edges and, now that

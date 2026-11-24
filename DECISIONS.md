@@ -447,3 +447,53 @@ A log of non-obvious technical decisions: what the situation was, what was caugh
 - **Parallel gateway-to-database edges produce several `redis` inserts in one fix,** because the finding merges the pair but the fix holds one `insertBetween` per edge.
 - **A stored hand-edited setting is not re-validated at run time,** so an `anthropic` choice without a key falls back to the server default.
 **Why:** Each is rare or harmless at demo scale and the board stays consistent.
+
+## 2026-11-24 — Phase 4 Task 1: BoardStore
+
+**Context:** Storage layer for persistence (`apps/ws-server/src/persistence`).
+**Decisions:**
+- **`bytea` is a `customType`.** drizzle-orm 0.45.4 has no pg-core `bytea` export, so `schema.ts` maps it by hand and normalises pg's `Buffer` and PGlite's `Uint8Array` to a plain `Uint8Array`.
+- **Empty `DATABASE_URL` means unset** (PGlite). The default `WHIPLASH_DATA_DIR` resolves against the ws-server package root via `import.meta.url`, so it is the same from `src/` and `dist/`; a user-supplied relative path resolves against cwd.
+- **The lock file lives inside the PGlite data dir** (`whiplash.lock`) and is released on `close()`; a dead pid (ESRCH) or unparsable content is taken over.
+- **`DrizzleStore.rowTimes()` is a test-only method** on the concrete class, not on `BoardStore`.
+**Why:** Keeps the interface minimal while letting tests assert `created_at`/`updated_at`.
+- **Lock staleness (Task 1 fix).** A lock holding our own pid is stale unless this process holds that dir (pid reuse after a crash in a container). A lock with empty or unparseable content is stale only when older than 2 s by mtime, which narrows the create-then-write race.
+
+## 2026-11-24 — Phase 4 Task 4: room size cap
+
+**Context:** Rooms are capped at 4 MiB (`MAX_ROOM_BYTES`); an update that would cross it closes the sender with 4413 and the client shows a toast.
+**Decisions:**
+- **`ToastProvider` moved from `Editor` up into `BoardClient`'s `Room`.** The toast host must exist where `useBoardDoc` runs, which is above the editor. `Room` is now a thin `ToastProvider` around `RoomBody`; `Editor` no longer mounts one. Chosen over a `ConnectionStatusContext` notice channel because it adds no new state and keeps the wiring out of `BoardClient`'s routing logic.
+- **The size estimate over-counts, and is made exact only near the cap.** It grows by each applied update's length (a duplicate or overlapping update adds bytes the doc does not gain). Only when `estimate + update` crosses the cap does the server compute `mergeUpdates([state, update])`; the estimate resets to that exact size, and to the saved snapshot's size after each save. A room that drifts high costs one extra encode, not a false rejection.
+- **A rejected update's room is not closed,** only the sender; the room stays editable by everyone else.
+**Why:** Keeps the per-message cost O(update) in the common case.
+
+## 2026-11-24 — Phase 4: persistence behaviour
+
+**Context:** Boards survive restarts. These are the choices that shape what a user or operator sees.
+**Decisions:**
+- **PGlite by default, Postgres through `DATABASE_URL` (user-picked).** A clone runs with no Docker and no keys; the same Drizzle schema and migrations serve both. An empty `DATABASE_URL` counts as unset. If neither backend opens, the server logs `PERSISTENCE DISABLED: <reason>` and runs in memory.
+- **A load failure closes with 1013 instead of serving an empty board.** An empty board would let the first edit overwrite the real one on the next save. The client retries, and a room whose load failed, timed out (5 s) or overflowed the 256-message pre-load queue is never saved.
+- **A corrupt row runs unpersisted, with no client notice (accepted limitation).** The server never saves over a row it cannot read, so the bad row stays for inspection. The cost is that people can edit a board that silently will not persist.
+- **Migrations run at startup** (`drizzle-orm` migrator, folder `apps/ws-server/drizzle`), for both backends. No separate migrate step for a clone; a shared Postgres would want one in Phase 5.
+- **Stale-lock takeover.** PGlite allows one process per data dir, so a `whiplash.lock` file holds the pid. A dead pid, an unparsable file or our own pid left by a crash is taken over; a live other process makes the ws-server refuse to start (see "Phase 4 final-review fix wave") rather than corrupt the dir.
+- **A 4 MiB room cap closes the sender with 4413.** See "Phase 4 Task 4". 4 MiB leaves headroom under the 5 MiB frame limit, so a room that hits the cap can still sync.
+- **The restart e2e stops the server with SIGTERM and asserts `flushed 0, missed 0`, not kill -9.** It tests the shutdown flush we ship. Surviving a hard kill would depend on PGlite's own crash recovery, which is not ours to test. The test holds no client across the restart, so a reconnecting page cannot re-seed the board and pass for the wrong reason.
+- **Server logs moved from stderr to stdout,** so one stream carries `saved room <id> (<n> bytes)` and the shutdown line. The restart e2e reads the server's stdout for those lines, so a log moved back to stderr would break it. No log line contains `DATABASE_URL` or its userinfo; store errors are redacted at the source.
+- **A connection's `rejected` flag drops every frame after its close,** whether 1003 (unsupported message), 1013 (load failed or pre-load queue overflow) or 4413 (too large), including frames still queued from the load, since the socket is already closing.
+**Why:** Correctness of what is on disk beats availability of a board that might overwrite it.
+
+**Limitations:**
+- A save failure retries with backoff (2 s doubling to 60 s) and keeps the room in memory; shutdown flush gives up after 10 s and logs `missed`.
+- An unreachable Postgres shows drizzle's `Failed query` as the reason, not the underlying cause.
+
+## 2026-11-24 — Phase 4 final-review fix wave
+
+**Context:** Fixes from the whole-branch review of Phase 4.
+**Decisions:**
+- **A locked PGlite dir refuses to start.** `openStore` returns `{ ok: false, code: "locked" }` for a `DirLockedError`; `index.ts` writes `another ws-server is using <dir>; stop it or set WHIPLASH_DATA_DIR` to stderr and exits 1. Running unpersisted beside the holder would quietly save nothing, which is worse than not starting. Every other open failure still degrades to `PERSISTENCE DISABLED: <reason>`.
+- **The 4413 toast now reads "This board is too large to sync (limit 4 MiB). Export it, trim it, and import it into a new board."** It was "Export it and remove some content.", but the client is already Offline when it shows, so content cannot be removed in place. Once a board is at the cap, every editor's next growing edit is refused the same way.
+- **The size estimate after a save is `state.length + bytes admitted since the save started`.** The old `state.length + (estimate - estimateBefore)` lost up to ~1 MiB of growth when an exact measure overwrote the estimate mid-save. The counter is independent of exact measures; saves never overlap (`RoomSaver`), so one counter suffices.
+- **Postgres queries time out:** `statement_timeout: 10_000` (server-side cancel) and `query_timeout: 15_000` (client-side, so a half-open connection cannot hang `save()`, `load()` or `pool.end()`).
+- **The root 404 is generic ("Page not found");** `/board/[roomId]/not-found.tsx` keeps the board copy for an invalid id.
+**Why:** Each closes a gap where the server or the UI said something untrue.

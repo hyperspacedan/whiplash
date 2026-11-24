@@ -1,29 +1,49 @@
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 
 const reuseExistingServer = !process.env.CI;
 // The repo root (this config lives in apps/web), so the `-w` workspace paths resolve.
 const repoRoot = path.resolve(__dirname, "../..");
+// A fresh PGlite dir per run, so e2e never touches the dev data dir or a CI Postgres.
+// Kept in the env so worker processes, which reload this config, reuse it.
+const e2eDataDir = (process.env.WHIPLASH_E2E_DATA_DIR ??= fs.mkdtempSync(
+  path.join(os.tmpdir(), "whiplash-e2e-"),
+));
+
+// The mock is the server default under test (design §4.4); the delay lets e2e see the spinner.
+const criticEnv = { CRITIC_PROVIDER: "mock", CRITIC_MOCK_DELAY_MS: "400" };
 
 export default defineConfig({
   testDir: "e2e",
+  // CI uploads the HTML report when a run fails.
+  reporter: process.env.CI ? [["github"], ["html", { open: "never" }]] : "list",
   use: { baseURL: "http://localhost:3100" },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
-  // Both serve production builds: run `npm run build` (all workspaces) before `npm run e2e`.
+  // All serve production builds: run `npm run build` (all workspaces) before `npm run e2e`.
   webServer: [
     {
       command: "npm run start -w apps/ws-server",
       cwd: repoRoot,
-      env: { WS_PORT: "1334" },
+      env: { WS_PORT: "1334", WHIPLASH_DATA_DIR: e2eDataDir, DATABASE_URL: "" },
       url: "http://localhost:1334/health",
       reuseExistingServer,
     },
     {
       command: "npm run start -w apps/web -- -p 3100",
       cwd: repoRoot,
-      // The mock is the server default under test (design §4.4); the delay lets e2e see the spinner.
-      env: { WS_URL: "ws://localhost:1334", CRITIC_PROVIDER: "mock", CRITIC_MOCK_DELAY_MS: "400" },
+      env: { WS_URL: "ws://localhost:1334", ...criticEnv },
       url: "http://localhost:3100",
+      reuseExistingServer,
+    },
+    {
+      // The persistence specs' web app: its ws-server (1335) is started and stopped by the specs
+      // themselves (e2e/persist-server.ts), so it need not be up for this one to start.
+      command: "npm run start -w apps/web -- -p 3101",
+      cwd: repoRoot,
+      env: { WS_URL: "ws://localhost:1335", ...criticEnv },
+      url: "http://localhost:3101",
       reuseExistingServer,
     },
   ],

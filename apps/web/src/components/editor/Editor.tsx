@@ -5,7 +5,6 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Canvas } from "../canvas/Canvas";
 import { CritiquePanel } from "../critique/CritiquePanel";
 import { SettingsDialog } from "../critique/SettingsDialog";
-import { ToastProvider } from "../ui/ToastContext";
 import { useReconciler } from "../critique/useReconciler";
 import { CustomComponentDialog } from "../custom/CustomComponentDialog";
 import { Inspector } from "../inspector/Inspector";
@@ -132,9 +131,7 @@ export function Editor() {
   return (
     <ReactFlowProvider>
       <PaletteDragProvider>
-        <ToastProvider>
-          <Shell />
-        </ToastProvider>
+        <Shell />
       </PaletteDragProvider>
     </ReactFlowProvider>
   );

@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
-import { centre, dragToCanvas } from "./helpers";
+import { centre, dragToCanvas, newBoard } from "./helpers";
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  await newBoard(page);
   await expect(page.locator(".react-flow")).toBeVisible();
 });
 

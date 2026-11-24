@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { centre, dragToCanvas } from "./helpers";
+import { centre, dragToCanvas, openBoard } from "./helpers";
 
 const nodesOf = (page: Page, kind: string) => page.locator(`[data-testid=node][data-kind="${kind}"]`);
 const customItems = (page: Page) => page.locator('[data-testid^="palette-item-custom:"]');
@@ -16,7 +16,7 @@ async function openRoom(browser: Browser, room: string): Promise<Client> {
   page.on("console", (m) => {
     if (m.type() === "error") errors.push(`console: ${m.text()}`);
   });
-  await page.goto(`/?room=${room}`);
+  await openBoard(page, room);
   await expect(page.locator(".react-flow")).toBeVisible();
   await expect(page.getByTestId("topbar-connection")).toHaveAttribute("data-status", "connected");
   return { page, errors, close: () => context.close() };

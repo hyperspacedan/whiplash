@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: whiplash
+          POSTGRES_PASSWORD: whiplash
+          POSTGRES_DB: whiplash
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U whiplash"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      # Drives the store contract tests and the persistence e2e (its own 1335 server). The main
+      # 1334 e2e server deliberately runs on a temp PGlite dir (see playwright.config.ts).
+      DATABASE_URL: postgres://whiplash:whiplash@localhost:5432/whiplash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      # DATABASE_URL is set job-wide, so the store contract suite also runs against Postgres.
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
+        env:
+          CI: "true"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: apps/web/playwright-report
+          if-no-files-found: ignore
