@@ -31,7 +31,7 @@ to `docs/superpowers/specs/2026-11-20-whiplash-design.md` (§4.3, §5.10–§5.1
   - a load failure, timeout or queue overflow closes with **`1013` "try again later"**.
 - **Save retries:** exponential backoff of **2 s doubling to a 60 s cap**. Retries run on their own, and a new edit doesn't shorten a pending backoff.
 - **Shutdown:** the flush deadline is `SHUTDOWN_FLUSH_MS = 10000`. The order is: stop accepting → drain connections → `flushAll` → `rooms.destroy()` → `store.close()`.
-- **Size cap:** `MAX_ROOM_BYTES = 4 * 1024 * 1024`. Exceeding it closes with **`4413` "room too large"**. Client toast: "This board is too large to sync (limit 4 MiB). Export it and remove some content."
+- **Size cap:** `MAX_ROOM_BYTES = 4 * 1024 * 1024`. Exceeding it closes with **`4413` "room too large"**. Client toast: "This board is too large to sync (limit 4 MiB). Export it, trim it, and import it into a new board." (Changed in final review; was "Export it and remove some content.")
 - **Env vars:**
   - `DATABASE_URL` (Postgres, optional);
   - `WHIPLASH_DATA_DIR` (PGlite dir; default `apps/ws-server/.data/pglite`, git-ignored);

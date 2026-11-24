@@ -131,7 +131,9 @@ point `DATABASE_URL` at a real server locally (design §5.1).
   applied**. The sender is closed with **`4413` "room too large"**.
 - 4413 is in the 4400–4499 no-reconnect range of the client's `shouldReconnect`, so the
   client shows Offline. The client also maps 4413 to a toast: "This board is too large to
-  sync (limit 4 MiB). Export it and remove some content."
+  sync (limit 4 MiB). Export it, trim it, and import it into a new board." (Changed in final
+  review: the client is already Offline when the toast shows, so content can't be removed in
+  place.)
 - The approximation only decides when to measure exactly; it never decides whether to
   reject.
 

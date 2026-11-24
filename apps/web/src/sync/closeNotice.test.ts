@@ -4,7 +4,7 @@ import { closeNotice } from "./closeNotice";
 describe("closeNotice", () => {
   it("explains a room that is too large", () => {
     expect(closeNotice(4413)).toBe(
-      "This board is too large to sync (limit 4 MiB). Export it and remove some content.",
+      "This board is too large to sync (limit 4 MiB). Export it, trim it, and import it into a new board.",
     );
   });
 

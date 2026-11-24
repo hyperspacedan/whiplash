@@ -108,8 +108,9 @@ sequenceDiagram
 - **All diagram state lives in a Yjs document** (`Y.Map` for nodes and edges, the awareness protocol
   for live cursors). The ws-server relays updates and holds one document per room; the browser
   never keeps nodes or edges in React state.
-- **Persistence** stores one row per board: the encoded Yjs state. Boards are capped at 4 MiB
-  (over that, the sender is closed with 4413 and sees a toast; export and trim the board).
+- **Persistence** stores one row per board: the encoded Yjs state. Boards are capped at 4 MiB.
+  Once a board is at the cap, every editor's next edit that grows it is refused: that editor
+  goes Offline with a toast. Export the board, trim it, and import it into a new board.
 - **Rooms** are the board id in `/board/<id>`. Ids match `^[A-Za-z0-9_-]{1,64}$`.
 
 Layout: `apps/web` (Next.js app and critic API) and `apps/ws-server` (WebSocket server and store).
