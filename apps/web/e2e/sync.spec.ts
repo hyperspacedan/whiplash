@@ -1,7 +1,7 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { centre, dragToCanvas } from "./helpers";
+import { centre, dragToCanvas, newBoard, openBoard } from "./helpers";
 
-const ROOM_URL = /\/\?room=[A-Za-z0-9_-]{10}$/;
+const ROOM_URL = /\/board\/[A-Za-z0-9_-]{10}$/;
 
 const nodesOf = (page: Page, kind: string) => page.locator(`[data-testid=node][data-kind="${kind}"]`);
 const customItems = (page: Page) => page.locator('[data-testid^="palette-item-custom:"]');
@@ -9,7 +9,7 @@ const customItems = (page: Page) => page.locator('[data-testid^="palette-item-cu
 async function openRoom(browser: Browser, room: string) {
   const context = await browser.newContext();
   const page = await context.newPage();
-  await page.goto(`/?room=${room}`);
+  await openBoard(page, room);
   await expect(page.locator(".react-flow")).toBeVisible();
   await expect(page.getByTestId("topbar-connection")).toHaveAttribute("data-status", "connected");
   await expect(page.getByTestId("topbar-connection-label")).toHaveText("Live");
@@ -34,18 +34,6 @@ async function createDef(page: Page, name: string): Promise<string> {
   const after = await customItems(page).evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
   return after.find((t) => !before.includes(t))!.replace("palette-item-custom:", "");
 }
-
-test("visiting / redirects to a fresh random room", async ({ page }) => {
-  await page.goto("/");
-  await expect(page).toHaveURL(ROOM_URL);
-  await expect(page.locator(".react-flow")).toBeVisible();
-});
-
-test("an invalid room id is replaced by a fresh valid room", async ({ page }) => {
-  await page.goto("/?room=bad%20id");
-  await expect(page).toHaveURL(ROOM_URL);
-  await expect(page.getByTestId("topbar-connection")).toHaveAttribute("data-status", "connected");
-});
 
 test("two clients in one room see each other's edits", async ({ browser }) => {
   const room = `e2e-${Math.random().toString(36).slice(2, 10)}`;
@@ -98,7 +86,7 @@ test("an unreachable server on first load shows Offline, and the board still edi
       }
     };
   });
-  await page.goto("/");
+  await newBoard(page);
   await expect(page.locator(".react-flow")).toBeVisible();
   await expect(page.getByTestId("topbar-connection")).toHaveAttribute("data-status", "offline");
   await expect(page.getByTestId("topbar-connection-label")).toHaveText("Offline");
@@ -117,7 +105,7 @@ test("a WebSocket that throws on construction leaves a working local board", asy
       }
     } as unknown as typeof WebSocket;
   });
-  await page.goto("/");
+  await newBoard(page);
   await expect(page.locator(".react-flow")).toBeVisible();
   await expect(page.getByTestId("topbar-connection")).toHaveAttribute("data-status", "offline");
   await dragToCanvas(page, "apiGateway", await centre(page.locator(".react-flow")));
@@ -129,7 +117,7 @@ test("share copies the room link and confirms with a toast", async ({ browser })
   const context = await browser.newContext({ permissions: ["clipboard-read", "clipboard-write"] });
   const page = await context.newPage();
   try {
-    await page.goto("/");
+    await newBoard(page);
     await expect(page).toHaveURL(ROOM_URL);
     await page.getByTestId("topbar-share").click();
     await expect(page.getByTestId("toast")).toHaveText("Link copied");

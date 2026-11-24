@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ROOM_ID, isValidRoomId, newRoomId } from "./room";
+import { ROOM_ID, boardPath, isValidRoomId, newRoomId } from "./room";
 
 describe("room ids", () => {
   it("uses the shared room id regex", () => {
@@ -19,5 +19,11 @@ describe("room ids", () => {
     expect(a).toHaveLength(10);
     expect(ROOM_ID.test(a)).toBe(true);
     expect(newRoomId()).not.toBe(a);
+  });
+});
+
+describe("boardPath", () => {
+  it("maps a room id to its editor route", () => {
+    expect(boardPath("abc_DEF-1")).toBe("/board/abc_DEF-1");
   });
 });

@@ -1,13 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { centre, dragToCanvas } from "./helpers";
+import { centre, dragToCanvas, newBoard } from "./helpers";
 
 const fixture = (n: string) => path.join(__dirname, "fixtures", n);
 const nodes = (page: Page) => page.getByTestId("node");
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  await newBoard(page);
   await expect(page.locator(".react-flow")).toBeVisible();
 });
 

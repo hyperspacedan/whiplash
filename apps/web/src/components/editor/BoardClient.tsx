@@ -1,10 +1,8 @@
 "use client";
 
-import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useMemo } from "react";
 import { CriticConfigContext } from "../../critic/CriticConfigContext";
 import type { CriticServerDefault } from "../../critic/types";
-import { isValidRoomId, newRoomId } from "../../sync/room";
 import { ConnectionStatusContext, useBoardDoc } from "../../sync/useBoardDoc";
 import { ToastProvider, useToast } from "../ui/ToastContext";
 import { BoardProvider } from "./BoardContext";
@@ -34,30 +32,16 @@ function Room({ roomId, wsUrl }: { roomId: string; wsUrl: string }) {
   );
 }
 
-/** Routes `/?room=<id>`: a missing or invalid room is replaced by a fresh random one. */
+/** The synced editor for one room (the route has already validated the id). */
 export function BoardClient({
+  roomId,
   wsUrl,
   criticServerDefault,
 }: {
+  roomId: string;
   wsUrl: string;
   criticServerDefault: CriticServerDefault | null;
 }) {
-  const router = useRouter();
-  const room = useSearchParams().get("room");
-  const valid = room !== null && isValidRoomId(room);
-  // Single-shot per invalid URL: StrictMode re-runs effects, which would replace with two different rooms.
-  const redirecting = useRef(false);
-
-  useEffect(() => {
-    if (valid) {
-      redirecting.current = false;
-      return;
-    }
-    if (redirecting.current) return;
-    redirecting.current = true;
-    router.replace(`/?room=${newRoomId()}`);
-  }, [valid, router]);
-
   const provider = criticServerDefault?.provider;
   const model = criticServerDefault?.model;
   const criticConfig = useMemo(
@@ -65,10 +49,9 @@ export function BoardClient({
     [provider, model],
   );
 
-  if (!valid) return <EditorSkeleton />;
   return (
     <CriticConfigContext.Provider value={criticConfig}>
-      <Room key={room} roomId={room} wsUrl={wsUrl} />
+      <Room key={roomId} roomId={roomId} wsUrl={wsUrl} />
     </CriticConfigContext.Provider>
   );
 }

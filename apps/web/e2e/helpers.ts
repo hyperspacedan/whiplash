@@ -1,3 +1,4 @@
+import { boardPath } from "../src/sync/room";
 import { expect, type Browser, type Locator, type Page } from "@playwright/test";
 
 export async function centre(locator: Locator) {
@@ -18,13 +19,26 @@ export async function dragToCanvas(page: Page, kind: string, to: { x: number; y:
   await page.mouse.up();
 }
 
+/** Go straight to a board. */
+export async function openBoard(page: Page, room: string) {
+  await page.goto(boardPath(room));
+}
+
+/** Start from the landing page and click New board; resolves once the editor is up. */
+export async function newBoard(page: Page) {
+  await page.goto("/");
+  await page.getByRole("button", { name: "New board" }).click();
+  await expect(page).toHaveURL(/\/board\/[A-Za-z0-9_-]{10}$/);
+  await expect(page.locator(".react-flow")).toBeVisible();
+}
+
 export const newRoom = () => `e2e-${Math.random().toString(36).slice(2, 10)}`;
 
 /** A fresh browser context on `room`, waiting until it is synced and has announced itself. */
 export async function openRoom(browser: Browser, room: string) {
   const context = await browser.newContext();
   const page = await context.newPage();
-  await page.goto(`/?room=${room}`);
+  await openBoard(page, room);
   await expect(page.locator(".react-flow")).toBeVisible();
   await expect(page.getByTestId("topbar-connection")).toHaveAttribute("data-status", "connected");
   await expect(page.getByTestId("presence-self")).toBeVisible();
