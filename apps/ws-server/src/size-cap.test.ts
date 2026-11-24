@@ -155,6 +155,38 @@ describe("room size cap", () => {
     expect(rooms.get("flight").doc.getText("three").length).toBe(0);
   });
 
+  it("keeps an upper-bound estimate when a size check runs mid-save", async () => {
+    const store = new MemoryStore();
+    store.saveDelayMs = 300;
+    const { port, rooms } = await startServer({
+      store,
+      maxRoomBytes: 64 * 1024,
+      saveDebounceMs: 10,
+      saveMaxWaitMs: 50,
+    });
+    const a = rawClient(port, "remeasure");
+    await opened(a);
+    // The same update three times: counted three times, stored once, so
+    // the estimate (~60 KiB) over-counts the doc (~20 KiB) as the save starts.
+    const repeated = textUpdate("one", 20 * 1024);
+    for (let i = 0; i < 3; i++) a.send(encodeDocUpdate(repeated));
+    await new Promise((r) => setTimeout(r, 100));
+    const room = rooms.get("remeasure");
+    // Crosses the estimate but not the exact size, so it is measured exactly.
+    a.send(encodeDocUpdate(textUpdate("two", 10 * 1024)));
+    a.send(encodeDocUpdate(textUpdate("three", 10 * 1024)));
+    await waitFor(() => room.doc.getText("three").length > 0);
+    await waitFor(() => store.rows.has("remeasure"));
+
+    const estimate = (room as unknown as { sizeEstimate: number }).sizeEstimate;
+    expect(estimate).toBeGreaterThanOrEqual(Y.encodeStateAsUpdate(room.doc).length);
+
+    const code = closed(a);
+    a.send(encodeDocUpdate(textUpdate("four", 30 * 1024)));
+    expect(await code).toBe(CLOSE_ROOM_TOO_LARGE);
+    expect(room.doc.getText("four").length).toBe(0);
+  });
+
   it("also checks messages queued while the room loads", async () => {
     const store = new MemoryStore();
     store.loadDelayMs = 200;

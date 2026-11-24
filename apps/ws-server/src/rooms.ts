@@ -66,6 +66,8 @@ export class Room {
   state: RoomState;
   /** Upper-bound guess of the doc's encoded size; made exact whenever it nears the cap. */
   private sizeEstimate: number;
+  /** Bytes admitted since the current save encoded its state; exact measures leave it alone. */
+  private admittedSinceSaveStart = 0;
 
   private readonly store: BoardStore | null;
   private readonly maxRoomBytes: number;
@@ -166,9 +168,10 @@ export class Room {
         .length;
       if (exact > this.maxRoomBytes) throw new RoomTooLargeError();
       this.sizeEstimate = exact;
-      return;
+    } else {
+      this.sizeEstimate += update.length;
     }
-    this.sizeEstimate += update.length;
+    this.admittedSinceSaveStart += update.length;
   }
 
   broadcast(message: Uint8Array): void {
@@ -251,11 +254,12 @@ export class Room {
 
   /** The one place a room's state is written to the store. */
   private async saveSnapshot(store: BoardStore): Promise<void> {
-    const before = this.sizeEstimate;
+    // RoomSaver never overlaps saves, so one counter suffices.
+    this.admittedSinceSaveStart = 0;
     const state = Y.encodeStateAsUpdate(this.doc);
     await store.save(this.id, state);
     // Updates admitted while the save was in flight are not in `state`.
-    this.sizeEstimate = state.length + (this.sizeEstimate - before);
+    this.sizeEstimate = state.length + this.admittedSinceSaveStart;
     this.log(`saved room ${this.id} (${state.length} bytes)`);
   }
 
