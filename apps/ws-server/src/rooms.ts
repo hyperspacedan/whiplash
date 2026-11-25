@@ -286,6 +286,7 @@ export class Room {
 }
 
 export class RoomRegistry {
+  /** Ordered least-recently-used first: a room is moved to the end on each use. */
   private readonly rooms = new Map<string, Room>();
   /**
    * Each room's pending drop. An entry stays while the drop awaits its
@@ -293,18 +294,21 @@ export class RoomRegistry {
    */
   private readonly drops = new Map<Room, { timer?: NodeJS.Timeout }>();
   private readonly idleMs: number;
+  private readonly maxRooms: number;
   private readonly roomOptions: RoomOptions;
 
   constructor({
     idleMs = ROOM_IDLE_MS,
+    maxRooms = Infinity,
     store = null,
     loadTimeoutMs = LOAD_TIMEOUT_MS,
     saveDebounceMs = SAVE_DEBOUNCE_MS,
     saveMaxWaitMs = SAVE_MAX_WAIT_MS,
     maxRoomBytes = MAX_ROOM_BYTES,
     log = (line) => console.warn(line),
-  }: { idleMs?: number } & RoomOptions = {}) {
+  }: { idleMs?: number; maxRooms?: number } & RoomOptions = {}) {
     this.idleMs = idleMs;
+    this.maxRooms = maxRooms;
     this.roomOptions = {
       store,
       loadTimeoutMs,
@@ -317,6 +321,41 @@ export class RoomRegistry {
 
   get size(): number {
     return this.rooms.size;
+  }
+
+  has(id: string): boolean {
+    return this.rooms.has(id);
+  }
+
+  /**
+   * The room for a new connection: an existing one, or a new one while under
+   * maxRooms. At the cap, evicts the least-recently-used room that has no
+   * connections and nothing unsaved; if the only idle rooms are dirty,
+   * starts a save of the least-recently-used one and returns null.
+   */
+  admit(id: string): Room | null {
+    if (!this.rooms.has(id) && this.rooms.size >= this.maxRooms) {
+      let dirtyIdle: Room | null = null;
+      let evictable: Room | null = null;
+      for (const room of this.rooms.values()) {
+        if (room.conns.size > 0) continue;
+        if (!room.dirty) {
+          evictable = room;
+          break;
+        }
+        dirtyIdle ??= room;
+      }
+      if (evictable) {
+        // A loading room has nothing to save; discard cancels its load.
+        this.discard(evictable);
+      } else {
+        if (dirtyIdle) void dirtyIdle.flush();
+        return null;
+      }
+    }
+    const room = this.get(id);
+    this.touch(room);
+    return room;
   }
 
   /** Returns the room, creating it if needed and cancelling a pending drop. */
@@ -338,7 +377,9 @@ export class RoomRegistry {
 
   /** Flushes the room and schedules its drop once it has no connections left. */
   release(room: Room): void {
-    if (room.conns.size > 0 || this.rooms.get(room.id) !== room) return;
+    if (this.rooms.get(room.id) !== room) return;
+    this.touch(room);
+    if (room.conns.size > 0) return;
     this.cancelDrop(room);
     void room.flush();
     this.armDrop(room);
@@ -388,6 +429,12 @@ export class RoomRegistry {
     this.drops.clear();
     for (const room of this.rooms.values()) room.destroy();
     this.rooms.clear();
+  }
+
+  /** Marks the room most recently used. */
+  private touch(room: Room): void {
+    this.rooms.delete(room.id);
+    this.rooms.set(room.id, room);
   }
 
   private armDrop(room: Room): void {

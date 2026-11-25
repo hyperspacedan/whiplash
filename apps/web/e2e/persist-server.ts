@@ -33,6 +33,10 @@ export async function startPersistServer(opts: { dataDir: string }): Promise<Per
       WS_PORT: String(PERSIST_WS_PORT),
       WS_SAVE_DEBOUNCE_MS: "500",
       WS_SAVE_MAX_WAIT_MS: "2000",
+      // Every spec connects from localhost; lift the per-IP and room caps.
+      WS_MAX_CONNS_PER_IP: "1000",
+      WS_MAX_ROOMS: "10000",
+      WS_MAX_NEW_ROOMS_PER_IP_PER_MIN: "100000",
       DATABASE_URL: databaseUrl,
       ...(databaseUrl ? {} : { WHIPLASH_DATA_DIR: opts.dataDir }),
     },

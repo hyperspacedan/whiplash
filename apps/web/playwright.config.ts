@@ -26,7 +26,15 @@ export default defineConfig({
     {
       command: "npm run start -w apps/ws-server",
       cwd: repoRoot,
-      env: { WS_PORT: "1334", WHIPLASH_DATA_DIR: e2eDataDir, DATABASE_URL: "" },
+      env: {
+        WS_PORT: "1334",
+        WHIPLASH_DATA_DIR: e2eDataDir,
+        DATABASE_URL: "",
+        // Every spec connects from localhost; lift the per-IP and room caps.
+        WS_MAX_CONNS_PER_IP: "1000",
+        WS_MAX_ROOMS: "10000",
+        WS_MAX_NEW_ROOMS_PER_IP_PER_MIN: "100000",
+      },
       url: "http://localhost:1334/health",
       reuseExistingServer,
     },

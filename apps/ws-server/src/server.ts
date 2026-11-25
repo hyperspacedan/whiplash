@@ -11,7 +11,7 @@ import {
 } from "./protocol.js";
 import { SHUTDOWN_FLUSH_MS } from "./persistence/saver.js";
 import type { BoardStore } from "./persistence/store.js";
-import { isOriginAllowed } from "./admission.js";
+import { clientIp, isOriginAllowed } from "./admission.js";
 import { DEFAULT_LIMITS, type Limits } from "./limits.js";
 import { type Room, RoomRegistry, RoomTooLargeError } from "./rooms.js";
 
@@ -41,6 +41,9 @@ export const CLOSE_TRY_AGAIN = 1013;
 /** Most messages one connection may send while its room is still loading. */
 export const MAX_QUEUED_MESSAGES = 256;
 
+/** The window maxNewRoomsPerIpPerMin counts over. */
+const NEW_ROOM_WINDOW_MS = 60_000;
+
 export interface WsServerOptions {
   /** `0` picks a free port. */
   port: number;
@@ -65,11 +68,14 @@ export interface WsServerOptions {
   env?: NodeJS.ProcessEnv;
   /** Reported by /health. */
   persistence?: "postgres" | "pglite" | "disabled";
+  /** A connection's unsent bytes, summed against maxBacklogBytesTotal; tests stub it. */
+  backlogBytes?: (conn: WebSocket) => number;
 }
 
 export interface WsServer {
   port: number;
   rooms: RoomRegistry;
+  httpServer: http.Server;
   /**
    * Stops accepting, drains connections, flushes dirty rooms, then closes
    * the store. `fast` skips the rest of the close grace (sockets are
@@ -114,13 +120,14 @@ export async function createWsServer({
   shutdownFlushMs = SHUTDOWN_FLUSH_MS,
   limits: limitOverrides,
   allowedOrigins = null,
+  env = process.env,
   persistence = "disabled",
+  backlogBytes = (conn) => conn.bufferedAmount,
 }: WsServerOptions): Promise<WsServer> {
-  // Enforced by later admission checks; merged here so every check shares one view.
   const limits: Limits = { ...DEFAULT_LIMITS, ...limitOverrides };
-  void limits;
   const rooms = new RoomRegistry({
     idleMs: roomIdleMs,
+    maxRooms: limits.maxRooms,
     store,
     loadTimeoutMs,
     saveDebounceMs,
@@ -134,6 +141,10 @@ export async function createWsServer({
   let closing: Promise<void> | null = null;
   /** Set by close({ fast: true }): sockets are terminated without a grace. */
   let fast = false;
+  /** Open connections per client IP. */
+  const connsPerIp = new Map<string, number>();
+  /** When each client IP created its recent rooms, oldest first. */
+  const newRoomTimes = new Map<string, number[]>();
 
   const server = http.createServer((req, res) => {
     if (req.method === "GET" && req.url === "/health") {
@@ -162,6 +173,7 @@ export async function createWsServer({
     }
     const roomId = roomFromRequest(req);
     const originOk = isOriginAllowed(req.headers.origin, allowedOrigins);
+    const ip = clientIp(req, env);
     wss.handleUpgrade(req, socket, head, (conn) => {
       if (closing) {
         conn.close(CLOSE_GOING_AWAY, "server shutting down");
@@ -176,14 +188,70 @@ export async function createWsServer({
         conn.close(CLOSE_INVALID_ROOM, "invalid room");
         return;
       }
-      setupConnection(conn, rooms.get(roomId));
+      const room = admit(conn, ip, roomId);
+      if (room) setupConnection(conn, ip, room);
     });
   });
 
-  function setupConnection(conn: WebSocket, room: Room): void {
+  /** Runs the capacity checks in order; closes the connection and returns null if one fails. */
+  function admit(conn: WebSocket, ip: string, roomId: string): Room | null {
+    if ((connsPerIp.get(ip) ?? 0) >= limits.maxConnsPerIp) {
+      conn.close(CLOSE_TOO_MANY_CONNECTIONS, "too many connections");
+      return null;
+    }
+    if (totalBacklog(conn) > limits.maxBacklogBytesTotal) {
+      conn.close(CLOSE_BUSY, "server busy");
+      return null;
+    }
+    const isNew = !rooms.has(roomId);
+    const room = rooms.admit(roomId);
+    if (room === null) {
+      conn.close(CLOSE_BUSY, "server busy");
+      return null;
+    }
+    if (isNew) {
+      const now = Date.now();
+      const times = recentNewRooms(ip, now);
+      if (times.length >= limits.maxNewRoomsPerIpPerMin) {
+        // Nothing has joined it, so it goes again at once.
+        rooms.discard(room);
+        conn.close(CLOSE_RATE_LIMITED, "rate limited");
+        return null;
+      }
+      times.push(now);
+      newRoomTimes.set(ip, times);
+    }
+    if (room.conns.size >= limits.maxConnsPerRoom) {
+      conn.close(CLOSE_BUSY, "server busy");
+      return null;
+    }
+    return room;
+  }
+
+  /** Unsent bytes across every connection but the one being admitted. */
+  function totalBacklog(incoming: WebSocket): number {
+    let total = 0;
+    for (const conn of wss.clients) {
+      if (conn !== incoming) total += backlogBytes(conn);
+    }
+    return total;
+  }
+
+  /** The IP's room creations within the window, pruned of older ones. */
+  function recentNewRooms(ip: string, now: number): number[] {
+    const times = (newRoomTimes.get(ip) ?? []).filter(
+      (t) => now - t < NEW_ROOM_WINDOW_MS,
+    );
+    if (times.length === 0) newRoomTimes.delete(ip);
+    else newRoomTimes.set(ip, times);
+    return times;
+  }
+
+  function setupConnection(conn: WebSocket, ip: string, room: Room): void {
     // Registered at once, so release() and awareness cleanup work even for
     // a connection that leaves while the room is still loading.
     room.conns.set(conn, new Set());
+    connsPerIp.set(ip, (connsPerIp.get(ip) ?? 0) + 1);
     alive.set(conn, true);
     /** Messages received while the room loads; null once they are live. */
     let queue: { data: RawData; isBinary: boolean }[] | null =
@@ -237,6 +305,9 @@ export async function createWsServer({
     conn.on("close", () => {
       rejected = true;
       queue = null;
+      const left = (connsPerIp.get(ip) ?? 1) - 1;
+      if (left > 0) connsPerIp.set(ip, left);
+      else connsPerIp.delete(ip);
       const controlled = room.conns.get(conn);
       room.conns.delete(conn);
       if (controlled && controlled.size > 0) {
@@ -276,6 +347,8 @@ export async function createWsServer({
     }
   }
 
+  server.maxConnections = limits.maxConnections;
+
   try {
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
@@ -292,6 +365,9 @@ export async function createWsServer({
   }
 
   const heartbeat = setInterval(() => {
+    // Forgets IPs whose room creations have all left the window.
+    const now = Date.now();
+    for (const ip of [...newRoomTimes.keys()]) recentNewRooms(ip, now);
     for (const conn of wss.clients) {
       if (!alive.get(conn)) {
         conn.terminate();
@@ -353,6 +429,7 @@ export async function createWsServer({
   return {
     port: (server.address() as AddressInfo).port,
     rooms,
+    httpServer: server,
     close(options = {}) {
       if (options.fast && !fast) {
         fast = true;
