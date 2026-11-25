@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -87,5 +87,42 @@ describe("useBoardDoc lifecycle", () => {
     const live = providers().filter((p) => p.destroy.mock.calls.length === 0);
     expect(live).toHaveLength(1);
     expect(result.current.provider).toBe(live[0]);
+  });
+
+  describe("cool-down reconnect", () => {
+    type CloseHandler = (e: { code: number } | null) => void;
+    const closeHandler = (p: FakeProvider): CloseHandler =>
+      p.on.mock.calls.find((c) => c[0] === "connection-close")![1] as CloseHandler;
+
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it("reconnects 10 s after a 4429 close, not before", () => {
+      renderHook(() => useBoardDoc("room-a", "ws://x"));
+      const p = providers()[0];
+      act(() => closeHandler(p)({ code: 4429 }));
+      expect(p.connect).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(9_999);
+      expect(p.connect).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1);
+      expect(p.connect).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not reconnect after a permanent close", () => {
+      renderHook(() => useBoardDoc("room-a", "ws://x"));
+      const p = providers()[0];
+      act(() => closeHandler(p)({ code: 4430 }));
+      vi.advanceTimersByTime(60_000);
+      expect(p.connect).toHaveBeenCalledTimes(1);
+    });
+
+    it("cancels the pending reconnect on unmount", () => {
+      const { unmount } = renderHook(() => useBoardDoc("room-a", "ws://x"));
+      const p = providers()[0];
+      act(() => closeHandler(p)({ code: 4503 }));
+      unmount();
+      vi.advanceTimersByTime(20_000);
+      expect(p.connect).toHaveBeenCalledTimes(1);
+    });
   });
 });

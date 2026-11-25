@@ -5,7 +5,7 @@ import { WebsocketProvider } from "y-websocket";
 import * as Y from "yjs";
 import { closeNotice } from "./closeNotice";
 import { nextStatus, type ConnectionStatus, type ProviderStatusEvent } from "./connectionStatus";
-import { shouldReconnect } from "./reconnect";
+import { cooldownMs, shouldReconnect } from "./reconnect";
 
 type StatusStore = {
   get: () => ConnectionStatus;
@@ -92,9 +92,20 @@ export function useBoardDoc(
       shouldReconnect: (e) => shouldReconnect(e.code),
     });
     // `event` is null when the client closed the socket itself.
+    let cooldown: ReturnType<typeof setTimeout> | null = null;
     const onConnectionClose = (event: CloseEvent | null) => {
-      const text = event ? closeNotice(event.code) : null;
+      if (!event) return;
+      const text = closeNotice(event.code);
       if (text) onNoticeRef.current?.(text);
+      // The provider stops retrying for these codes; try once more after the cool-down.
+      const wait = cooldownMs(event.code);
+      if (wait !== null && provider) {
+        if (cooldown) clearTimeout(cooldown);
+        cooldown = setTimeout(() => {
+          cooldown = null;
+          provider?.connect();
+        }, wait);
+      }
     };
     provider.on("connection-close", onConnectionClose);
     let status = OFFLINE_STORE;
@@ -110,6 +121,7 @@ export function useBoardDoc(
     // eslint-disable-next-line react-hooks/set-state-in-effect -- publishing an effect-owned external resource
     setSession({ key, doc, provider, status });
     return () => {
+      if (cooldown) clearTimeout(cooldown);
       status.destroy();
       provider?.destroy();
       doc.destroy();
