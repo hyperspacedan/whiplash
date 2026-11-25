@@ -508,3 +508,28 @@ A log of non-obvious technical decisions: what the situation was, what was caugh
 - **The landing pre-warm is a separate client component (`landing/Prewarm.tsx`)**, because `Landing` is a server component; `healthUrlFor` lives in `sync/prewarm.ts`.
 - **Corrected (Task 5 review): a close notice is not repeated until a connection syncs again.** Resetting on open would not work, because every refused socket opens first. Under a persistent 4429/4503 the cool-down reconnect re-fired the same toast every 10 s. A different notice still shows. The `cooldownMs` comment no longer calls it "the one manual retry": the client retries every 10 s while the server keeps refusing.
 **Why:** A sleeping server should look like it is starting, not broken, without changing what a real outage looks like.
+
+## 2026-11-25 — Phase 5: deploy-ready hardening
+
+**Context:** Phase 5 makes the app safe on the public internet and deployable on free plans, without deploying it (user decision). These are the choices that shape the hosted stack.
+**Decisions:**
+- **Render instead of Fly.io (user-picked).** Fly, in the base design, no longer has a free plan. The stack is Vercel (Hobby) for `apps/web`, a Render free Docker web service for `apps/ws-server` (`render.yaml` Blueprint) and Neon free for Postgres. Railway's $1/month credit could stop the demo partway through a month; Hugging Face Docker Spaces need a paid plan.
+- **Let it sleep, and say so (user-picked).** Render's free plan stops the server after 15 idle minutes and takes about a minute to wake. With `WS_SERVER_SLEEPS=true` the board reads "Waking the server…" and the landing page pre-warms `/health`; no keep-alive is built in. The README documents an optional external pinger and its costs. The UI never says "free tier".
+- **Migrations still run at startup.** Render's free plan has no `preDeployCommand`, and a single instance is safe. `npm run db:migrate -w apps/ws-server` runs them by hand against Neon.
+- **Client IPs come only from headers the platform overwrites:** `true-client-ip` on Render (`RENDER=true`), `x-real-ip` on Vercel (`VERCEL=1`). `TRUSTED_IP_HEADER` beats platform detection on both servers. The leftmost `X-Forwarded-For` hop is never read: behind Render's Cloudflare it can be spoofed.
+- **OpenAI-compatible base URLs stay open to any public https host (user-approved).** An allowlist would break OpenRouter, Groq and similar for most users. The URL guard, the 90 s timeout and the per-IP limits (user-key path 60 per 10 min, shared with `/api/critique/test`) bound the abuse.
+- **`/health` never touches the database.** Render polls it, so a query would keep Neon awake and use up its monthly compute. It reports the persistence kind from startup and returns 503 once shutdown begins.
+- **Message rate 120/s per connection (burst 600).** A drag runs at about 90 messages/s (30 cursor + up to 60 doc updates), so a lower rate would close a normal session with 4429.
+- **The per-IP new-room check probes admission without creating or evicting a room** (Task 2 review). A rate-limited attempt neither loads a room nor evicts an idle one, and a full registry still answers 4503 ahead of 4429.
+- **The awareness-id cap counts re-added ids** (Task 3 review). Ids a connection adds back after removing them count again, so remove/re-add churn cannot slip past the cap of 4.
+- **Shutdown settle budget `SHUTDOWN_SETTLE_MS` = 2 s after the 10 s flush.** A save still in flight gets 2 s more before it is abandoned and the store closes. With the 1 s close grace the worst case is 13 s, inside compose's `stop_grace_period: 15s` and Render's `maxShutdownDelaySeconds: 30`.
+- **Close-notice dedupe and the waking "first connection" reset only on a synced connection, not on socket open** (Task 6 review). Every refused socket (4429/4503) opens first, so resetting on open re-fired the notice and ended waking on a refusal.
+- **The waking banner appears after 1.5 s of waking;** the pill changes at once. An awake server never flashes the banner.
+- **The landing page `/` is rendered at request time,** so it reads `WS_URL` and `WS_SERVER_SLEEPS` at runtime like the board does. A static landing page would have baked in the build machine's values.
+- **Origin allowlist: exact matches only.** Vercel preview URLs are refused unless listed; a suffix pattern would also admit other people's Vercel projects.
+- **No `vercel.json`.** With Root Directory `apps/web`, Vercel installs the npm workspace from the root lockfile on its own.
+- **The ws-server image runs `node apps/ws-server/dist/index.js` from `/app`, not `node dist/index.js`** (spec §9 wording). The image keeps the workspace layout, so the hoisted root `node_modules` resolves; the migrations folder is found relative to the package, not the cwd.
+- **The Render build filter also watches `package-lock.json`,** beside `apps/ws-server/**`. The image installs from the root lockfile, so a lockfile-only dependency change must redeploy too.
+- **The deploy-stack e2e uses its own compose project (`whiplash-deploy-e2e`) and host Postgres port 55432** (`POSTGRES_PORT`), and its teardown runs `down -v`. A developer's `docker compose up postgres` on 5432 is neither clashed with nor torn down, and each run starts from an empty database. Locally it also checks the ws-server's log for `saved room <id>`, so the reload test cannot pass on the in-memory room alone.
+- **The compose ws-server listens on `PORT=10000` (published on 1336),** as Render runs it, so the `PORT` fallback is exercised.
+**Why:** A stranger's click on a portfolio link must work, and a fork must deploy in a few documented steps, all on free plans.

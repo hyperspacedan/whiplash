@@ -35,7 +35,7 @@
 | 2 | `phase-2-multiplayer` | `apps/ws-server` (own typed y-protocols server, see DECISIONS), `WebsocketProvider`, awareness cursors, presence, status, temporary `?room=` | `e2e/phase-2.spec.ts` (two contexts) |
 | 3 (done 2026-11-23) | `phase-3-critic` | rules engine (role-based), patches, critique reconcile, `/api/critique`, providers (anthropic, openai-compatible, browser-direct localhost, mock), URL guard, settings panel, critique panel | `e2e/phase-3.spec.ts` (mock provider) |
 | 4 (done 2026-11-24) | `phase-4-persistence` | `/` landing, `/board/[roomId]`, Drizzle + Postgres, debounced persistence (10 s / max 30 s), shutdown flush, README + Mermaid, LICENSE, CI | `e2e/phase-4.spec.ts` (ws restart) |
-| 5 | `phase-5-deploy` | Dockerfile + `fly.toml`, Vercel config, Neon migrations, Origin allowlist, smoke e2e against deployed URLs (user confirms before any account action) | `e2e/smoke.spec.ts` |
+| 5 | `phase-5-deploy` | ws-server hardening (origin allowlist, caps, rates), Dockerfile + `render.yaml` (Render free), Vercel settings, Neon notes, waking-up UX, deploy-stack e2e against Docker or deployed URLs (deploy-ready, not deployed; see `2026-11-25-phase-5-deploy-design.md`) | `e2e/deploy/deploy-stack.spec.ts` (`npm run e2e:deploy`) |
 
 ## Cross-phase interfaces (fixed in 1a unless noted; later phases extend, never rename)
 
@@ -53,18 +53,18 @@
 ## Carried from Phase 3
 
 - **Phase 4:** the `critiques` map is persisted with the doc, as part of the snapshot.
-- **Phase 5:** rate-limit keying uses the first `x-forwarded-for` hop, which a client can spoof. Deploy hardening must use a trusted proxy hop or a platform IP header (see DECISIONS, "Known limitations (Phase 3)").
-- **Phase 5:** abuse controls for proxying with a user-supplied key. The user-key path of `/api/critique` has no rate limit, and the server can be made to fetch arbitrary public https hosts (the URL guard blocks only non-public addresses and non-https URLs). Add a limit on that path and decide whether to restrict OpenAI-compatible base URLs.
-- **Phase 5:** an `Origin` check on `/api/critique` (and `/api/critique/test`), so other sites cannot drive the server's key or its outbound fetches from a visitor's browser.
+- **Phase 5 (done 2026-11-25):** rate-limit keying uses the first `x-forwarded-for` hop, which a client can spoof. Deploy hardening must use a trusted proxy hop or a platform IP header (see DECISIONS, "Known limitations (Phase 3)").
+- **Phase 5 (done 2026-11-25):** abuse controls for proxying with a user-supplied key. The user-key path of `/api/critique` has no rate limit, and the server can be made to fetch arbitrary public https hosts (the URL guard blocks only non-public addresses and non-https URLs). Add a limit on that path and decide whether to restrict OpenAI-compatible base URLs.
+- **Phase 5 (done 2026-11-25):** an `Origin` check on `/api/critique` (and `/api/critique/test`), so other sites cannot drive the server's key or its outbound fetches from a visitor's browser.
 
 ## Carried from Phase 4
 
-- **Phase 5:** the pre-load queue bounds the message count (256), not bytes. At the 5 MiB `maxPayload` that is about 1.28 GB per connection in the worst case. Bound the queued bytes too.
-- **Phase 5:** an explicit flush (the last client leaving a room) bypasses the save backoff, so a join/leave loop can hammer a failing database. Respect the backoff on that path.
-- **Phase 5:** a shared Postgres (Neon) wants migrations as a deploy step rather than at server start, and an unreachable database should report its cause rather than drizzle's `Failed query`.
-- **Phase 5:** log redaction covers a URL-form `DATABASE_URL` only. A key=value DSN (`host=… password=…`) is not redacted, so its password fragment could reach a log line.
-- **Phase 5:** shutdown takes up to a 10 s flush plus a 1 s close grace, which exceeds `docker stop`'s default 10 s and Fly's default 5 s. Set `stop_grace_period` (compose) / `kill_timeout` (Fly) to at least 15 s.
-- **Phase 5:** an in-flight save of a room that `flushAll` counted as missed can outlive `store.close()`. Await or abandon it explicitly before closing the store.
-- **Phase 5:** the pool's `'error'` handler swallows idle-client errors without a log line. Log them (redacted).
-- **Phase 5:** an unreachable Postgres's reason shows drizzle's "Failed query" or an empty `AggregateError`. Read `err.cause` / `err.code` (and an `AggregateError`'s `errors`) for the real reason.
-- **Phase 5:** against a failing store, shutdown saves a room twice (reported by the Phase 4 final review). Once the shutdown flush starts, it should be the only writer for each room.
+- **Phase 5 (done 2026-11-25):** the pre-load queue bounds the message count (256), not bytes. At the 5 MiB `maxPayload` that is about 1.28 GB per connection in the worst case. Bound the queued bytes too.
+- **Phase 5 (done 2026-11-25):** an explicit flush (the last client leaving a room) bypasses the save backoff, so a join/leave loop can hammer a failing database. Respect the backoff on that path.
+- **Phase 5 (done 2026-11-25):** a shared Postgres (Neon) wants migrations as a deploy step rather than at server start (resolved: Render free has no pre-deploy step, so they stay at start, plus a `db:migrate` script), and an unreachable database should report its cause rather than drizzle's `Failed query`.
+- **Phase 5 (done 2026-11-25):** log redaction covers a URL-form `DATABASE_URL` only. A key=value DSN (`host=… password=…`) is not redacted, so its password fragment could reach a log line.
+- **Phase 5 (done 2026-11-25):** shutdown takes up to a 10 s flush plus a 1 s close grace, which exceeds `docker stop`'s default 10 s. Set `stop_grace_period` (compose) to at least 15 s; on Render, `maxShutdownDelaySeconds` (30).
+- **Phase 5 (done 2026-11-25):** an in-flight save of a room that `flushAll` counted as missed can outlive `store.close()`. Await or abandon it explicitly before closing the store.
+- **Phase 5 (done 2026-11-25):** the pool's `'error'` handler swallows idle-client errors without a log line. Log them (redacted).
+- **Phase 5 (done 2026-11-25):** an unreachable Postgres's reason shows drizzle's "Failed query" or an empty `AggregateError`. Read `err.cause` / `err.code` (and an `AggregateError`'s `errors`) for the real reason.
+- **Phase 5 (done 2026-11-25):** against a failing store, shutdown saves a room twice (reported by the Phase 4 final review). Once the shutdown flush starts, it should be the only writer for each room.
