@@ -10,8 +10,13 @@ export function redactSecrets(
     try {
       const u = new URL(secret);
       if (u.password) {
-        all.add(u.password);
-        all.add(decodeURIComponent(u.password));
+        addValue(all, u.password);
+        addValue(all, decodeURIComponent(u.password));
+      }
+      const queryPassword = u.searchParams.get("password");
+      if (queryPassword) {
+        addValue(all, queryPassword);
+        addValue(all, encodeURIComponent(queryPassword));
       }
       if (u.username && u.password) {
         all.add(`${u.username}:${u.password}@`);
@@ -20,7 +25,7 @@ export function redactSecrets(
     } catch {
       // Not a URL: redact it as a plain string, plus the user and password
       // of a key=value DSN.
-      for (const value of dsnCredentials(secret)) all.add(value);
+      for (const value of dsnCredentials(secret)) addValue(all, value);
     }
   }
   let out = text;
@@ -29,6 +34,14 @@ export function redactSecrets(
     out = out.split(s).join("***");
   }
   return out;
+}
+
+/** Values this short are skipped: redacting them would shred unrelated text. */
+const MIN_FRAGMENT_LENGTH = 3;
+
+/** Adds a credential fragment unless it is too short to redact safely. */
+function addValue(all: Set<string>, value: string): void {
+  if (value.length >= MIN_FRAGMENT_LENGTH) all.add(value);
 }
 
 /** The values of `user=` and `password=` in a key=value DSN, quoted and unquoted. */

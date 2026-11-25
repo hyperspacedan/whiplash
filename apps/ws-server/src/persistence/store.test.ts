@@ -263,7 +263,7 @@ describe("postgres pool 'error' handler", () => {
     pool.emit("error", new Error(`terminating connection to ${url}`), {} as pg.PoolClient);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain("terminating connection");
-    expect(lines[0]).not.toContain(password);
+    if (password) expect(lines[0]).not.toContain(password);
     expect(lines[0]).not.toContain(url);
     expect(lines[0]).not.toContain("postgres://");
 

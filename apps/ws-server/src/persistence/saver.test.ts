@@ -6,6 +6,7 @@ import {
   SAVE_RETRY_MAX_MS,
   SAVE_RETRY_MIN_MS,
   SHUTDOWN_FLUSH_MS,
+  SHUTDOWN_SETTLE_MS,
 } from "./saver.js";
 
 /** A save whose calls each wait until the test resolves or rejects them. */
@@ -47,6 +48,7 @@ describe("saver constants", () => {
     expect(SAVE_RETRY_MIN_MS).toBe(2_000);
     expect(SAVE_RETRY_MAX_MS).toBe(60_000);
     expect(SHUTDOWN_FLUSH_MS).toBe(10_000);
+    expect(SHUTDOWN_SETTLE_MS).toBe(2_000);
   });
 });
 

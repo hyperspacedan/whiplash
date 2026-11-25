@@ -8,6 +8,11 @@ export const SAVE_RETRY_MIN_MS = 2_000;
 export const SAVE_RETRY_MAX_MS = 60_000;
 /** How long shutdown waits for dirty rooms to save. */
 export const SHUTDOWN_FLUSH_MS = 10_000;
+/**
+ * How long shutdown then waits for saves still in flight before abandoning
+ * them. Worst case: 1 s close grace + 10 s flush + 2 s settle = 13 s.
+ */
+export const SHUTDOWN_SETTLE_MS = 2_000;
 
 /** Longest error reason written to the log. */
 const MAX_REASON_LENGTH = 200;

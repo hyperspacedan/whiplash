@@ -452,7 +452,8 @@ describe("health during shutdown", () => {
     await new Promise((r) => stubborn.once("open", r));
     stubborn.pause();
 
-    // A request already begun is not idle, so close() leaves its connection open.
+    // A request already begun is not idle, so close() leaves its connection
+    // open (relies on Node's http server closeIdleConnections() semantics).
     const socket = net.connect(server.port, "127.0.0.1");
     netSockets.add(socket);
     await new Promise((r) => socket.once("connect", r));

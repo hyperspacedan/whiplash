@@ -10,7 +10,7 @@ import {
   parseRoomFromPath,
   send,
 } from "./protocol.js";
-import { SHUTDOWN_FLUSH_MS } from "./persistence/saver.js";
+import { SHUTDOWN_FLUSH_MS, SHUTDOWN_SETTLE_MS } from "./persistence/saver.js";
 import type { BoardStore } from "./persistence/store.js";
 import { clientIp, isOriginAllowed } from "./admission.js";
 import { DEFAULT_LIMITS, type Limits } from "./limits.js";
@@ -66,6 +66,8 @@ export interface WsServerOptions {
   maxRoomBytes?: number;
   /** How long close() waits for dirty rooms to save. */
   shutdownFlushMs?: number;
+  /** How long close() then waits for saves still in flight. */
+  shutdownSettleMs?: number;
   /** Overrides for DEFAULT_LIMITS. */
   limits?: Partial<Limits>;
   /** Allowed Origin header values; absent or null allows every origin. */
@@ -131,6 +133,7 @@ export async function createWsServer({
   saveMaxWaitMs,
   maxRoomBytes,
   shutdownFlushMs = SHUTDOWN_FLUSH_MS,
+  shutdownSettleMs = SHUTDOWN_SETTLE_MS,
   limits: limitOverrides,
   allowedOrigins = null,
   env = process.env,
@@ -493,13 +496,11 @@ export async function createWsServer({
     await new Promise<void>((resolve) => wss.close(() => resolve()));
     server.closeAllConnections();
     await httpClosed;
-    const flushStarted = Date.now();
     const { flushed, missed } = await rooms.flushAll(shutdownFlushMs);
-    // A save still in flight is awaited up to the same deadline, then
-    // abandoned, so the store is closed only once nothing awaits it.
-    const { abandoned } = await rooms.settleSaves(
-      Math.max(0, shutdownFlushMs - (Date.now() - flushStarted)),
-    );
+    // A save still in flight gets its own budget past the flush deadline,
+    // so store.close() normally never races it; past that it is abandoned.
+    // Worst case: 1 s close grace + 10 s flush + 2 s settle = 13 s.
+    const { abandoned } = await rooms.settleSaves(shutdownSettleMs);
     log(
       `ws-server: shutdown flushed ${flushed}, missed ${missed}, abandoned ${abandoned}`,
     );

@@ -414,6 +414,7 @@ describe("shutdown", () => {
       saveDebounceMs: 10_000,
       saveMaxWaitMs: 10_000,
       shutdownFlushMs: 300,
+      shutdownSettleMs: 200,
     });
     const settleSaves = server.rooms.settleSaves.bind(server.rooms);
     server.rooms.settleSaves = async (ms) => {
@@ -438,6 +439,35 @@ describe("shutdown", () => {
       "shutdown logged",
       "store closed",
     ]);
+  });
+
+  it("awaits a save still in flight at the flush deadline before closing the store", async () => {
+    const lines: string[] = [];
+    const store = new TrackingStore();
+    store.saveDelayMs = 500;
+    let inFlightAtClose: number | undefined;
+    const server = await startServer({
+      store,
+      log: (l) => lines.push(l),
+      saveDebounceMs: 10_000,
+      saveMaxWaitMs: 10_000,
+      shutdownFlushMs: 300,
+      shutdownSettleMs: 2000,
+    });
+    store.close = async () => {
+      inFlightAtClose = store.savesInFlight;
+    };
+
+    const a = connect(server.port, "r-settle");
+    await synced(a);
+    a.doc.getMap("nodes").set("n", 1);
+    const room = server.rooms.get("r-settle");
+    await waitFor(() => room.doc.getMap("nodes").get("n") === 1);
+
+    await server.close();
+    expect(lines.some((l) => l.includes("flushed 0, missed 1, abandoned 0"))).toBe(true);
+    expect(inFlightAtClose).toBe(0);
+    expect(storedNodes(store.rows.get("r-settle"))).toEqual({ n: 1 });
   });
 
   it("logs abandoned 0 when every save settled", async () => {

@@ -30,6 +30,19 @@ describe("redactSecrets", () => {
     expect(quoted).not.toContain("bob");
   });
 
+  it("redacts a password given as a url query parameter", () => {
+    const secret = "postgres://db.example.com/app?sslmode=require&password=qu3rypw";
+    const out = redactSecrets("auth failed: qu3rypw", [secret]);
+    expect(out).not.toContain("qu3rypw");
+  });
+
+  it("skips credential fragments shorter than 3 characters", () => {
+    const out = redactSecrets("a bob at x", ["host=x user=a password=xy"]);
+    expect(out).toBe("a bob at x");
+    const url = redactSecrets("pw: ab", ["postgres://u:ab@host/db"]);
+    expect(url).toBe("pw: ab");
+  });
+
   it("ignores undefined and empty secrets", () => {
     expect(redactSecrets("nothing here", [undefined, ""])).toBe("nothing here");
   });
