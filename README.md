@@ -60,7 +60,7 @@ Copy `.env.example` as a reference. Every variable is optional.
 | `WS_SERVER_SLEEPS` | web | `true` when the sync server sleeps when idle (Render's free plan): the board says it is waking the server instead of Offline, and the landing page pre-warms it. |
 | `WS_PORT` | ws-server | Port the sync server listens on. Wins over `PORT`; default `1234`. |
 | `PORT` | ws-server | Used when `WS_PORT` is unset. Render sets it. |
-| `ALLOWED_ORIGINS` | ws-server | Comma-separated origins allowed to connect (exact matches, e.g. `https://whiplash.vercel.app`). Others are closed with code 4403. Unset allows all: set it in production. |
+| `ALLOWED_ORIGINS` | ws-server | Comma-separated origins allowed to connect (exact matches, e.g. `https://<your-project>.vercel.app`). Others are closed with code 4403. Unset allows all: set it in production. |
 | `TRUSTED_IP_HEADER` | both | Header carrying the real client IP for rate limits. Beats platform detection (`true-client-ip` on Render, `x-real-ip` on Vercel). Only name a header your proxy overwrites. |
 | `WS_MAX_*`, `WS_MSG_*`, `WS_BYTE_*` | ws-server | Connection, room, rate and buffer limits. Defaults and names are in `.env.example`. |
 | `DATABASE_URL` | ws-server | Postgres connection string. Empty or unset means embedded PGlite. |

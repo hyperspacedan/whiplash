@@ -533,3 +533,16 @@ A log of non-obvious technical decisions: what the situation was, what was caugh
 - **The deploy-stack e2e uses its own compose project (`whiplash-deploy-e2e`) and host Postgres port 55432** (`POSTGRES_PORT`), and its teardown runs `down -v`. A developer's `docker compose up postgres` on 5432 is neither clashed with nor torn down, and each run starts from an empty database. Locally it also checks the ws-server's log for `saved room <id>`, so the reload test cannot pass on the in-memory room alone.
 - **The compose ws-server listens on `PORT=10000` (published on 1336),** as Render runs it, so the `PORT` fallback is exercised.
 **Why:** A stranger's click on a portfolio link must work, and a fork must deploy in a few documented steps, all on free plans.
+
+## 2026-11-25 — Phase 5 final-review fix wave
+
+**Context:** The whole-branch review found one crash, two gaps and four small issues.
+**Decisions:**
+- **Every upgraded socket gets an `'error'` listener first, before any rejection.** A socket closed before setup (4403, 4400, 4430/4429/4503, 1001) had none, so one malformed frame in its 1 s close grace threw an uncaught exception and killed the process.
+- **New limit: an IP may hold open connections in at most 25 distinct rooms** (`WS_MAX_ROOMS_PER_IP`, controller ruling R3; beyond it, 4503). Spec §5.2's `maxConnsPerIp` 50 equals `maxRooms` 50, so one IP with 50 idle sockets could hold every room slot and lock every other board out. Checked before the room is loaded, so a refused attempt neither loads nor evicts one. The e2e servers lift it to 10000, like the other per-IP caps.
+- **Per-IP accounting groups IPv6 addresses by /64** (connections per IP, the new-room rate and rooms held). One IPv6 client usually controls a whole /64. IPv4 and IPv4-mapped addresses are unchanged.
+- **A permanent refusal ends "waking" at once.** On the provider's `closed` event for a code without a cool-down (4403, 4430, …) the pill reads Offline and the banner goes. 4429/4503 also emit `closed` but are retried after the cool-down, so they keep reading as waking until the first sync or 90 s.
+- **The landing page pre-warms only an explicitly set, valid `WS_URL`.** Unset or invalid used to fall back to `ws://localhost:1234`, so every visitor's browser fetched its own localhost.
+- **Store errors are logged cause first, on one line, still redacted.** drizzle's "Failed query" wrapper carries the SQL text, so with the cause appended a 200-char log line cut it off; on Neon that cause is the main signal.
+- **Example origins are a placeholder (`https://<your-project>.vercel.app`),** so copying the example never allowlists someone else's site. Both CI jobs time out after 30 minutes.
+**Why:** The public ws-server must not be crashable or lockable by one client, and the UI must not tell a deployer to wait for a server that has refused them.
