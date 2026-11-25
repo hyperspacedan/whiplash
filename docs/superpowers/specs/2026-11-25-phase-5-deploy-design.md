@@ -166,9 +166,11 @@ Render's `healthCheckPath` is `/health`.
   always send it on these POSTs, and non-browser callers are covered by the rate limits.
 - **Trusted client IP:** `clientIp(req)` uses `TRUSTED_IP_HEADER` if set, else `x-real-ip` when
   `VERCEL=1`, else `'local'`. The leftmost-XFF logic is removed.
-- **User-key path rate limit:** 30 requests per 10 min per IP (the server-key path stays 10 per
-  10 min), using the existing limiter. Same 429 shape.
-- **Base URLs for OpenAI-compatible providers** stay open to any public https host (OpenRouter,
+- **User-key path rate limit:** 60 requests per 10 min per IP (user decision, 2026-11-25: 30 is
+  too tight for a class or office sharing one address; 60 is still far too slow to be useful as a
+  relay). `/api/critique/test` draws from the same bucket. Keyed by IP, not by key, because fake keys
+  would bypass a per-key limit. The server-key path stays 10 per 10 min. Same 429 shape.
+- **Base URLs for OpenAI-compatible providers** (user-approved, 2026-11-25) stay open to any public https host (OpenRouter,
   Groq and similar are legitimate). The existing URL guard, the 90 s timeout and the per-IP limit
   bound the abuse. *My call:* an allowlist would break the feature for most users; logged in
   DECISIONS.
@@ -216,7 +218,10 @@ Render's `healthCheckPath` is `/health`.
   (note), and the limit overrides (commented).
 - **README "Deploy your own":** Neon (create a project, copy the direct URL), Render (Blueprint
   button, paste `DATABASE_URL` and `ALLOWED_ORIGINS`), Vercel (import, root dir, env), then the
-  smoke suite against the URLs. Plus "Keeping it awake (optional)": an external pinger every 10 min
+  smoke suite against the URLs. Plus "Using a local model (Ollama) on the hosted site": local
+  providers are called browser-direct and never reach the server. The visitor starts Ollama with
+  `OLLAMA_ORIGINS=https://<site>` (or `*`). Chrome may ask for local-network permission. Chrome or
+  Firefox is recommended, since Safari may block an https page calling `http://localhost`. Plus "Keeping it awake (optional)": an external pinger every 10 min
   uses the whole 750 h workspace allowance, Render may suspend unusual traffic, and forks inherit
   nothing.
 - **DECISIONS.md:** Fly → Render; let it sleep plus the wake-up UX; migrations at start (no free
