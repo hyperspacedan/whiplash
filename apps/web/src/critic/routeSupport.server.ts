@@ -73,19 +73,48 @@ export function rejectNonJson(req: Request): Response | null {
 
 /** One process-wide limiter for requests on the server's own key: 10 per 10 min per IP. */
 const serverKeyLimiter = createRateLimiter({ limit: 10, windowMs: 600_000 });
+/** Requests on a user's own key: 60 per 10 min per IP, shared by `/api/critique` and `/test`. */
+const userKeyLimiter = createRateLimiter({ limit: 60, windowMs: 600_000 });
 
 /**
- * The first `x-forwarded-for` hop, else `'local'`. Spoofable unless a trusted proxy overwrites
- * the header; acceptable for a single-process demo limiter (see DECISIONS).
+ * Cross-site guard: a request carrying an `Origin` that differs from the public origin
+ * (`x-forwarded-proto`/`x-forwarded-host` when a proxy sets them, else the request URL and
+ * `host`) gets a 403 `bad_request`, with the body cancelled unread. No `Origin` passes (non-browser
+ * callers, same-origin GET-less fetches); it is a CSRF/cross-site guard, not authentication.
  */
-export function clientIp(req: Request): string {
-  const first = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return first ? first : "local";
+export function rejectForeignOrigin(req: Request): Response | null {
+  const origin = req.headers.get("origin");
+  if (origin === null) return null;
+  const url = new URL(req.url);
+  const first = (v: string | null) => v?.split(",")[0]?.trim() || null;
+  const proto = first(req.headers.get("x-forwarded-proto")) ?? url.protocol.replace(/:$/, "");
+  const host = first(req.headers.get("x-forwarded-host")) ?? first(req.headers.get("host")) ?? url.host;
+  if (origin === `${proto}://${host}`) return null;
+  req.body?.cancel().catch(() => {});
+  return errorResponse(new CriticError("bad_request"), undefined, 403);
+}
+
+/**
+ * The client IP for rate limiting, from a header the platform sets and the client cannot:
+ * the one named by `TRUSTED_IP_HEADER`, else `x-real-ip` on Vercel (`VERCEL=1`), else `'local'`.
+ * `x-forwarded-for` is never read: its leftmost hop is client-controlled.
+ */
+export function clientIp(req: Request, env: Record<string, string | undefined> = process.env): string {
+  const trusted = env.TRUSTED_IP_HEADER?.trim();
+  const name = trusted ? trusted : env.VERCEL === "1" ? "x-real-ip" : null;
+  const value = name ? req.headers.get(name)?.trim() : null;
+  return value ? value : "local";
 }
 
 /** Throws `CriticError('rate_limited', retryAfterSec)` when this IP has used up its window. */
 export function takeServerKeyToken(req: Request): void {
   const r = serverKeyLimiter.take(clientIp(req));
+  if (!r.ok) throw new CriticError("rate_limited", r.retryAfterSec);
+}
+
+/** The same for a request on the user's own key (a looser limit). */
+export function takeUserKeyToken(req: Request): void {
+  const r = userKeyLimiter.take(clientIp(req));
   if (!r.ok) throw new CriticError("rate_limited", r.retryAfterSec);
 }
 

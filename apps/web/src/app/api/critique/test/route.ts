@@ -4,10 +4,12 @@ import { CritiqueTestRequestSchema, resolveProviderCheck } from "../../../../cri
 import {
   errorResponse,
   jsonResponse,
+  rejectForeignOrigin,
   rejectNonJson,
   logRequest,
   readUserKey,
   takeServerKeyToken,
+  takeUserKeyToken,
   routeError,
   UPSTREAM_TIMEOUT_MS,
   type LogCode,
@@ -27,6 +29,12 @@ export async function POST(req: Request): Promise<Response> {
   let model: string | null = null;
   const done = (code: LogCode) => logRequest("critique-test", { provider, model, ms: performance.now() - start, code });
 
+  const foreign = rejectForeignOrigin(req);
+  if (foreign) {
+    done("bad_request");
+    return foreign;
+  }
+
   const notJson = rejectNonJson(req);
   if (notJson) {
     done("bad_request");
@@ -40,6 +48,7 @@ export async function POST(req: Request): Promise<Response> {
     provider = check.provider;
     model = check.model;
     if (check.usesServerKey) takeServerKeyToken(req);
+    else if (readUserKey(req)) takeUserKeyToken(req);
     await check.ping(AbortSignal.any([req.signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]));
     done("ok");
     return jsonResponse({ ok: true, provider: check.provider, model: check.model });
