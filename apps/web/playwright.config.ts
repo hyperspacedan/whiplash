@@ -17,6 +17,8 @@ const criticEnv = { CRITIC_PROVIDER: "mock", CRITIC_MOCK_DELAY_MS: "400" };
 
 export default defineConfig({
   testDir: "e2e",
+  // The Docker-backed deploy-stack suite has its own config (playwright.deploy.config.ts).
+  testIgnore: "deploy/**",
   // CI uploads the HTML report when a run fails.
   reporter: process.env.CI ? [["github"], ["html", { open: "never" }]] : "list",
   use: { baseURL: "http://localhost:3100" },

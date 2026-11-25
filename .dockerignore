@@ -1,0 +1,15 @@
+# Only the ws-server image is built from this context (apps/ws-server/Dockerfile).
+**/node_modules
+**/.next
+**/dist
+**/.data
+**/.env*
+**/*.tsbuildinfo
+apps/web
+.git
+.github
+.claude
+.superpowers
+docs
+**/playwright-report
+**/test-results
