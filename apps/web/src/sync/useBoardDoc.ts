@@ -26,8 +26,10 @@ type StatusStore = {
  * later event is missed.
  *
  * With `sleeps` (a server that sleeps when idle), the status reads `waking`
- * until the first connection syncs or `WAKE_FALLBACK_MS` has passed. A socket
- * that opens and is then refused (e.g. 4503) never syncs, so it doesn't count.
+ * until the first connection syncs, `WAKE_FALLBACK_MS` has passed, or the
+ * server refuses the client for good (e.g. 4403, 4430: the provider emits
+ * `closed` and stops). A socket that opens and is then refused with a
+ * cool-down (4429, 4503) never syncs and is retried, so it doesn't count.
  */
 function createStatusStore(provider: WebsocketProvider, sleeps: boolean): StatusStore {
   let status: ConnectionStatus = provider.wsconnected ? "connected" : "connecting";
@@ -52,7 +54,14 @@ function createStatusStore(provider: WebsocketProvider, sleeps: boolean): Status
     notify();
   };
   const onStatus = ({ status: s }: { status: "connected" | "connecting" | "disconnected" }) => apply(s);
-  const onClosed = () => apply("closed");
+  const onClosed = (event: { code: number } | null) => {
+    // A permanent refusal: nothing is waking, so stop saying so.
+    if (sleeps && !wake.expired && event && cooldownMs(event.code) === null) {
+      wake.expired = true;
+      notify();
+    }
+    apply("closed");
+  };
   const onSocketError = () => apply("connection-error");
   const onSocketClose = () => apply("connection-close");
   provider.on("status", onStatus);

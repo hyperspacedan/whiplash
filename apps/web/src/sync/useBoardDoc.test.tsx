@@ -212,6 +212,24 @@ describe("useBoardDoc lifecycle", () => {
       expect(result.current.status).toBe("offline");
     });
 
+    it.each([4403, 4430])("ends waking at once on a permanent refusal (%i)", (code) => {
+      const { result } = renderHook(() => useBoardDoc("room-a", "ws://x", undefined, { sleeps: true }));
+      const p = providers()[0];
+      expect(result.current.status).toBe("waking");
+      // The server accepts the upgrade, then closes; y-websocket stops and emits `closed`.
+      refuse(p, code);
+      emit(p, "closed", { code });
+      expect(result.current.status).toBe("offline");
+    });
+
+    it.each([4429, 4503])("keeps waking through a %i refusal, which is retried after a cool-down", (code) => {
+      const { result } = renderHook(() => useBoardDoc("room-a", "ws://x", undefined, { sleeps: true }));
+      const p = providers()[0];
+      refuse(p, code);
+      emit(p, "closed", { code });
+      expect(result.current.status).toBe("waking");
+    });
+
     it("falls back to offline after 90 s without a connection", () => {
       const { result } = renderHook(() => useBoardDoc("room-a", "ws://x", undefined, { sleeps: true }));
       const p = providers()[0];
