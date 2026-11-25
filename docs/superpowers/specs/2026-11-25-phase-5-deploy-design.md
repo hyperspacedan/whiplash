@@ -104,7 +104,7 @@ the 512 MB instance.
 | New rooms created per client IP | 10 per minute | close **4429** |
 | Connections per room | 50 | close **4503** |
 | Awareness client ids one connection may control | 4 | close 1003 (a protocol violation, like other bad messages) |
-| Message rate per connection | token bucket: 60 msg/s sustained, burst 300 | close **4429** "rate limited" |
+| Message rate per connection | token bucket: 120 msg/s sustained, burst 600 (a drag sends ~30 cursor + up to 60 doc updates/s) | close **4429** "rate limited" |
 | Byte rate per connection | token bucket: 1 MiB/s sustained, burst 8 MiB (fits a 4 MiB import) | close **4429** |
 | Pre-load queue per connection | 256 messages **and** 4 MiB | close 1013 (existing) |
 | Pre-load queue, process-wide | 64 MiB total | close 1013 |
