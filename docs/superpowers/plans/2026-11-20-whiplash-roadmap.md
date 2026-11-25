@@ -68,3 +68,38 @@
 - **Phase 5 (done 2026-11-25):** the pool's `'error'` handler swallows idle-client errors without a log line. Log them (redacted).
 - **Phase 5 (done 2026-11-25):** an unreachable Postgres's reason shows drizzle's "Failed query" or an empty `AggregateError`. Read `err.cause` / `err.code` (and an `AggregateError`'s `errors`) for the real reason.
 - **Phase 5 (done 2026-11-25):** against a failing store, shutdown saves a room twice (reported by the Phase 4 final review). Once the shutdown flush starts, it should be the only writer for each room.
+
+## Carried from Phase 5 (follow-ups, none blocking)
+
+Deferred minors from the Phase 5 task and final reviews.
+
+**Security and logging**
+- `redact.ts`: whitespace is collapsed before redaction. A secret containing repeated whitespace that a driver error echoes could slip through. Redact first, then collapse.
+- Redaction gaps:
+  - a `user=` value is redacted everywhere it appears in a line;
+  - a malformed `%`-escape in a URL password skips the query-password redaction (the whole URL is still redacted);
+  - an `sslpassword` query key is not covered.
+- A rejected `WS_URL` is logged with its query and hash intact. Only the userinfo is masked.
+- `TRUSTED_IP_HEADER` set but missing on a request falls back to a shared `'local'` bucket with no warning. The header value is used whole, without splitting on commas.
+
+**ws-server**
+- `rateLog` drops the final `suppressed N` line when a flood stops.
+- `canAdmit` duplicates `admit`'s eviction predicate, so the two can drift apart.
+- `admit()` updates the least-recently-used order for a room whose connection is then refused by the per-room cap.
+- An identical-state, higher-clock awareness re-send of another connection's id over-counts toward the cap. It errs on the safe side.
+
+**Web**
+- The landing page `/` is always rendered per request.
+- The pill briefly reads "Live" when a socket opens and is then refused.
+- The wake timer sends a redundant notify after the connection opens.
+
+**Tests and CI**
+- The after-rejection tests rely on ws's private `_socket`.
+- The join/leave timing assertion may flake on a slow machine.
+- Tests are missing for cool-down timer replacement and for a 4503 reconnect.
+- An unused `eslint-disable` was removed in Task 6. Check it does not come back.
+- The deploy e2e 4403 check waits for the timeout instead of failing fast.
+- The compose logs poll omits `COMPOSE_ENV`.
+- The Render `buildFilter` does not watch the root `package.json` or `.dockerignore`.
+- The main e2e suite showed 2–4 random failures under heavy machine load (load average about 21) and passed 97/97 at normal load.
+- The remote smoke mode (`E2E_BASE_URL` / `E2E_WS_URL`) has never run against a real deployment.
