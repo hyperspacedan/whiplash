@@ -26,11 +26,12 @@ type StatusStore = {
  * later event is missed.
  *
  * With `sleeps` (a server that sleeps when idle), the status reads `waking`
- * until the first connection opens or `WAKE_FALLBACK_MS` has passed.
+ * until the first connection syncs or `WAKE_FALLBACK_MS` has passed. A socket
+ * that opens and is then refused (e.g. 4503) never syncs, so it doesn't count.
  */
 function createStatusStore(provider: WebsocketProvider, sleeps: boolean): StatusStore {
   let status: ConnectionStatus = provider.wsconnected ? "connected" : "connecting";
-  const wake = { sleeps, opened: status === "connected", expired: false };
+  const wake = { sleeps, opened: provider.synced, expired: false };
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((l) => l());
   const wakeTimer = sleeps
@@ -43,7 +44,11 @@ function createStatusStore(provider: WebsocketProvider, sleeps: boolean): Status
     const next = nextStatus(status, event);
     if (next === status) return;
     status = next;
-    if (next === "connected") wake.opened = true;
+    notify();
+  };
+  const onSync = (synced: boolean) => {
+    if (!synced || wake.opened) return;
+    wake.opened = true;
     notify();
   };
   const onStatus = ({ status: s }: { status: "connected" | "connecting" | "disconnected" }) => apply(s);
@@ -54,6 +59,7 @@ function createStatusStore(provider: WebsocketProvider, sleeps: boolean): Status
   provider.on("closed", onClosed);
   provider.on("connection-error", onSocketError);
   provider.on("connection-close", onSocketClose);
+  provider.on("sync", onSync);
   return {
     get: () => wakingStatus(status, wake),
     subscribe: (onChange) => {
@@ -66,6 +72,7 @@ function createStatusStore(provider: WebsocketProvider, sleeps: boolean): Status
       provider.off("closed", onClosed);
       provider.off("connection-error", onSocketError);
       provider.off("connection-close", onSocketClose);
+      provider.off("sync", onSync);
       listeners.clear();
     },
   };
@@ -114,11 +121,14 @@ export function useBoardDoc(
     });
     // `event` is null when the client closed the socket itself.
     let cooldown: ReturnType<typeof setTimeout> | null = null;
-    // The last notice shown; not repeated (e.g. on every cool-down retry) until a connection opens again.
+    // The last notice shown; not repeated (e.g. on every cool-down retry) until a connection syncs
+    // again. Not on open: the server sends 4429/4503 after accepting the upgrade, so a refused
+    // socket opens first, but it never syncs.
     let lastNotice: string | null = null;
+    const onSync = (synced: boolean) => {
+      if (synced) lastNotice = null;
+    };
     const onConnectionClose = (event: CloseEvent | null) => {
-      // Still set while the socket that is closing had opened (y-websocket clears it after this event).
-      if (provider?.wsconnected) lastNotice = null;
       if (!event) return;
       const text = closeNotice(event.code);
       if (text && text !== lastNotice) {
@@ -136,6 +146,7 @@ export function useBoardDoc(
       }
     };
     provider.on("connection-close", onConnectionClose);
+    provider.on("sync", onSync);
     let status = OFFLINE_STORE;
     try {
       // Throws synchronously (via `new WebSocket`) for a malformed URL; the board still works locally.

@@ -9,6 +9,7 @@ type FakeProvider = {
   on: ReturnType<typeof vi.fn>;
   off: ReturnType<typeof vi.fn>;
   wsconnected: boolean;
+  synced: boolean;
 };
 
 const h = vi.hoisted(() => ({ created: [] as unknown[], connectError: null as Error | null }));
@@ -22,6 +23,7 @@ vi.mock("y-websocket", () => ({
     on = vi.fn();
     off = vi.fn();
     wsconnected = false;
+    synced = false;
     constructor() {
       h.created.push(this);
     }
@@ -40,6 +42,17 @@ const emit = (p: FakeProvider, event: string, arg?: unknown) =>
   });
 const close = (p: FakeProvider, code: number) => emit(p, "connection-close", { code });
 const status = (p: FakeProvider, s: "connected" | "connecting" | "disconnected") => emit(p, "status", { status: s });
+/**
+ * A real 4429/4503 refusal: the server accepts the upgrade, so the socket opens (y-websocket
+ * reports `connected`), then closes with `code` without ever syncing.
+ */
+const refuse = (p: FakeProvider, code: number) => {
+  p.wsconnected = true;
+  status(p, "connected");
+  close(p, code);
+  p.wsconnected = false;
+  status(p, "disconnected");
+};
 
 describe("useBoardDoc lifecycle", () => {
   beforeEach(() => {
@@ -139,21 +152,24 @@ describe("useBoardDoc lifecycle", () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => vi.useRealTimers());
 
-    it("shows a repeated notice once until a connection opens again", () => {
+    it("shows a repeated refusal's notice once until a connection syncs again", () => {
       const onNotice = vi.fn();
       renderHook(() => useBoardDoc("room-a", "ws://x", onNotice));
       const p = providers()[0];
-      close(p, 4429);
+      refuse(p, 4429);
       vi.advanceTimersByTime(10_000);
-      close(p, 4429);
+      refuse(p, 4429);
+      vi.advanceTimersByTime(10_000);
+      refuse(p, 4429);
       expect(onNotice).toHaveBeenCalledTimes(1);
       expect(onNotice).toHaveBeenCalledWith("You're sending changes too fast; reconnecting shortly.");
       // A different notice still shows.
-      close(p, 4503);
+      refuse(p, 4503);
       expect(onNotice).toHaveBeenCalledTimes(2);
-      // A connection opened, then closed with the same code: shown again.
-      p.wsconnected = true;
-      close(p, 4503);
+      // A connection that synced, then is refused with the same code: shown again.
+      emit(p, "sync", true);
+      emit(p, "sync", false);
+      refuse(p, 4503);
       expect(onNotice).toHaveBeenCalledTimes(3);
     });
   });
@@ -172,11 +188,22 @@ describe("useBoardDoc lifecycle", () => {
       expect(result.current.status).toBe("waking");
     });
 
-    it("shows the real status once connected, and a later drop never reads waking", () => {
+    it("keeps waking through an open that is refused before it syncs", () => {
+      const { result } = renderHook(() => useBoardDoc("room-a", "ws://x", undefined, { sleeps: true }));
+      const p = providers()[0];
+      refuse(p, 4503);
+      expect(result.current.status).toBe("waking");
+      status(p, "connecting");
+      expect(result.current.status).toBe("waking");
+    });
+
+    it("shows the real status once synced, and a later drop never reads waking", () => {
       const { result } = renderHook(() => useBoardDoc("room-a", "ws://x", undefined, { sleeps: true }));
       const p = providers()[0];
       status(p, "connected");
+      emit(p, "sync", true);
       expect(result.current.status).toBe("connected");
+      emit(p, "sync", false);
       status(p, "disconnected");
       expect(result.current.status).toBe("offline");
       status(p, "connecting");

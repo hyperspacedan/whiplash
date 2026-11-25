@@ -49,7 +49,7 @@ export function nextStatus(prev: ConnectionStatus, event: ProviderStatusEvent): 
 
 /**
  * The status to show for a server that may be asleep (`sleeps`): until a
- * connection has opened in this session and while the wake window
+ * connection has synced in this session (`opened`) and while the wake window
  * (`WAKE_FALLBACK_MS`) hasn't run out, a not-yet-connected status reads
  * `waking`. After that, or without `sleeps`, `status` is shown unchanged.
  */
