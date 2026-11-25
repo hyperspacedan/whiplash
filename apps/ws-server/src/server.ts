@@ -6,6 +6,7 @@ import {
   encodeAwareness,
   encodeSyncStep1,
   handleMessage,
+  onSend,
   parseRoomFromPath,
   send,
 } from "./protocol.js";
@@ -13,11 +14,16 @@ import { SHUTDOWN_FLUSH_MS } from "./persistence/saver.js";
 import type { BoardStore } from "./persistence/store.js";
 import { clientIp, isOriginAllowed } from "./admission.js";
 import { DEFAULT_LIMITS, type Limits } from "./limits.js";
+import { createRateLimitedLog } from "./rateLog.js";
+import { createTokenBucket } from "./tokenBucket.js";
 import { type Room, RoomRegistry, RoomTooLargeError } from "./rooms.js";
 
 export const MAX_PAYLOAD = 5 * 1024 * 1024;
 export const HEARTBEAT_MS = 30_000;
-/** How long close() waits for a client's close handshake before terminating it. */
+/**
+ * How long close() waits for a client's close handshake before terminating
+ * it; also how long a rejected connection gets to close.
+ */
 const CLOSE_GRACE_MS = 1000;
 /** Longest error reason written to the log. */
 const MAX_REASON_LENGTH = 200;
@@ -68,8 +74,10 @@ export interface WsServerOptions {
   env?: NodeJS.ProcessEnv;
   /** Reported by /health. */
   persistence?: "postgres" | "pglite" | "disabled";
-  /** A connection's unsent bytes, summed against maxBacklogBytesTotal; tests stub it. */
+  /** A connection's unsent bytes, checked against maxBacklogBytes and summed against maxBacklogBytesTotal; tests stub it. */
   backlogBytes?: (conn: WebSocket) => number;
+  /** Milliseconds clock for the per-connection rate limits; tests inject one. */
+  now?: () => number;
 }
 
 export interface WsServer {
@@ -83,6 +91,11 @@ export interface WsServer {
    * one shutdown.
    */
   close(options?: { fast?: boolean }): Promise<void>;
+}
+
+function byteLength(data: RawData): number {
+  if (Array.isArray(data)) return data.reduce((n, b) => n + b.length, 0);
+  return data.byteLength;
 }
 
 function toBytes(data: RawData): Uint8Array {
@@ -123,8 +136,11 @@ export async function createWsServer({
   env = process.env,
   persistence = "disabled",
   backlogBytes = (conn) => conn.bufferedAmount,
+  now: rateClock,
 }: WsServerOptions): Promise<WsServer> {
   const limits: Limits = { ...DEFAULT_LIMITS, ...limitOverrides };
+  /** For "closing a connection" lines, so a flood of bad clients can't fill the log. */
+  const closeLog = createRateLimitedLog(log);
   const rooms = new RoomRegistry({
     idleMs: roomIdleMs,
     maxRooms: limits.maxRooms,
@@ -145,6 +161,10 @@ export async function createWsServer({
   const connsPerIp = new Map<string, number>();
   /** When each client IP created its recent rooms, oldest first. */
   const newRoomTimes = new Map<string, number[]>();
+  /** Connections being closed by the server; their later messages are ignored. */
+  const rejected = new WeakSet<WebSocket>();
+  /** Bytes queued while rooms load, across every connection. */
+  let queuedBytesTotal = 0;
 
   const server = http.createServer((req, res) => {
     if (req.method === "GET" && req.url === "/health") {
@@ -181,11 +201,11 @@ export async function createWsServer({
       }
       // Accepted first so the client sees a close code, not an HTTP error.
       if (!originOk) {
-        conn.close(CLOSE_ORIGIN_NOT_ALLOWED, "origin not allowed");
+        rejectConn(conn, CLOSE_ORIGIN_NOT_ALLOWED, "origin not allowed");
         return;
       }
       if (roomId === null) {
-        conn.close(CLOSE_INVALID_ROOM, "invalid room");
+        rejectConn(conn, CLOSE_INVALID_ROOM, "invalid room");
         return;
       }
       const room = admit(conn, ip, roomId);
@@ -196,11 +216,11 @@ export async function createWsServer({
   /** Runs the capacity checks in order; closes the connection and returns null if one fails. */
   function admit(conn: WebSocket, ip: string, roomId: string): Room | null {
     if ((connsPerIp.get(ip) ?? 0) >= limits.maxConnsPerIp) {
-      conn.close(CLOSE_TOO_MANY_CONNECTIONS, "too many connections");
+      rejectConn(conn, CLOSE_TOO_MANY_CONNECTIONS, "too many connections");
       return null;
     }
     if (totalBacklog(conn) > limits.maxBacklogBytesTotal) {
-      conn.close(CLOSE_BUSY, "server busy");
+      rejectConn(conn, CLOSE_BUSY, "server busy");
       return null;
     }
     const isNew = !rooms.has(roomId);
@@ -212,20 +232,43 @@ export async function createWsServer({
       rooms.canAdmit(roomId) &&
       recentNewRooms(ip, now).length >= limits.maxNewRoomsPerIpPerMin
     ) {
-      conn.close(CLOSE_RATE_LIMITED, "rate limited");
+      rejectConn(conn, CLOSE_RATE_LIMITED, "rate limited");
       return null;
     }
     const room = rooms.admit(roomId);
     if (room === null) {
-      conn.close(CLOSE_BUSY, "server busy");
+      rejectConn(conn, CLOSE_BUSY, "server busy");
       return null;
     }
     if (isNew) newRoomTimes.set(ip, [...recentNewRooms(ip, now), now]);
     if (room.conns.size >= limits.maxConnsPerRoom) {
-      conn.close(CLOSE_BUSY, "server busy");
+      rejectConn(conn, CLOSE_BUSY, "server busy");
       return null;
     }
     return room;
+  }
+
+  /**
+   * Closes `conn`, ignores anything it sends from now on, and terminates it
+   * if the client hasn't completed the close within CLOSE_GRACE_MS.
+   */
+  function rejectConn(conn: WebSocket, code: number, reason: string): void {
+    rejected.add(conn);
+    conn.close(code, reason);
+    const force = setTimeout(() => conn.terminate(), CLOSE_GRACE_MS);
+    force.unref();
+    conn.once("close", () => clearTimeout(force));
+  }
+
+  /** Terminates `conn` if its unsent bytes are over the cap; returns whether it did. */
+  function overBacklog(conn: WebSocket): boolean {
+    const bytes = backlogBytes(conn);
+    if (bytes <= limits.maxBacklogBytes) return false;
+    closeLog(
+      `ws-server: closing a connection: ${bytes} bytes unsent, over ${limits.maxBacklogBytes}`,
+    );
+    conn.terminate();
+    return true;
   }
 
   /** Unsent bytes across every connection but the one being admitted. */
@@ -253,31 +296,39 @@ export async function createWsServer({
     room.conns.set(conn, new Set());
     connsPerIp.set(ip, (connsPerIp.get(ip) ?? 0) + 1);
     alive.set(conn, true);
+    onSend(conn, () => overBacklog(conn));
+    const messages = createTokenBucket(limits.msgRate, limits.msgBurst, rateClock);
+    const bytes = createTokenBucket(limits.byteRate, limits.byteBurst, rateClock);
     /** Messages received while the room loads; null once they are live. */
     let queue: { data: RawData; isBinary: boolean }[] | null =
       room.state === "loading" ? [] : null;
-    /** Set once this connection is being closed, so later messages are dropped. */
-    let rejected = false;
+    /** Bytes in `queue`, also counted in queuedBytesTotal. */
+    let queuedBytes = 0;
+    let closed = false;
 
-    function reject(code: number, reason: string): void {
-      rejected = true;
+    /** Empties the queue and gives its bytes back to the process-wide budget. */
+    function dropQueue(): void {
       queue = null;
-      conn.close(code, reason);
+      queuedBytesTotal -= queuedBytes;
+      queuedBytes = 0;
+    }
+
+    function reject(code: number, reason: string, detail: string): void {
+      closeLog(`ws-server: closing a connection in room ${room.id}: ${detail}`);
+      dropQueue();
+      rejectConn(conn, code, reason);
     }
 
     function receive(data: RawData, isBinary: boolean): void {
       try {
         if (!isBinary) throw new Error("Text frames are not supported");
-        handleMessage(room, conn, toBytes(data));
+        handleMessage(room, conn, toBytes(data), limits.maxAwarenessIds);
       } catch (err) {
-        log(
-          `ws-server: closing a connection in room ${room.id}: ${describeError(err)}`,
-        );
         if (err instanceof RoomTooLargeError) {
-          reject(CLOSE_ROOM_TOO_LARGE, "room too large");
+          reject(CLOSE_ROOM_TOO_LARGE, "room too large", describeError(err));
           return;
         }
-        reject(CLOSE_UNSUPPORTED, "unsupported message");
+        reject(CLOSE_UNSUPPORTED, "unsupported message", describeError(err));
       }
     }
 
@@ -287,24 +338,48 @@ export async function createWsServer({
     conn.on("pong", () => alive.set(conn, true));
 
     conn.on("message", (data, isBinary) => {
-      if (rejected) return;
+      if (rejected.has(conn)) return;
+      const size = byteLength(data);
+      if (!messages.take(1) || !bytes.take(size)) {
+        reject(CLOSE_RATE_LIMITED, "rate limited", "over the message or byte rate");
+        return;
+      }
       if (queue === null) {
         receive(data, isBinary);
         return;
       }
       if (queue.length >= MAX_QUEUED_MESSAGES) {
-        log(
-          `ws-server: closing a connection in room ${room.id}: more than ${MAX_QUEUED_MESSAGES} messages while loading`,
+        reject(
+          CLOSE_TRY_AGAIN,
+          "try again later",
+          `more than ${MAX_QUEUED_MESSAGES} messages while loading`,
         );
-        reject(CLOSE_TRY_AGAIN, "try again later");
+        return;
+      }
+      if (queuedBytes + size > limits.maxQueuedBytes) {
+        reject(
+          CLOSE_TRY_AGAIN,
+          "try again later",
+          `more than ${limits.maxQueuedBytes} bytes while loading`,
+        );
+        return;
+      }
+      if (queuedBytesTotal + size > limits.maxQueuedBytesTotal) {
+        reject(
+          CLOSE_TRY_AGAIN,
+          "try again later",
+          "the server's pre-load queue budget is full",
+        );
         return;
       }
       queue.push({ data, isBinary });
+      queuedBytes += size;
+      queuedBytesTotal += size;
     });
 
     conn.on("close", () => {
-      rejected = true;
-      queue = null;
+      closed = true;
+      dropQueue();
       const left = (connsPerIp.get(ip) ?? 1) - 1;
       if (left > 0) connsPerIp.set(ip, left);
       else connsPerIp.delete(ip);
@@ -323,16 +398,17 @@ export async function createWsServer({
       return;
     }
     void room.whenSettled().then((outcome) => {
-      if (rejected) return;
+      if (closed || rejected.has(conn)) return;
       if (outcome === "failed") {
-        reject(CLOSE_TRY_AGAIN, "try again later");
+        dropQueue();
+        rejectConn(conn, CLOSE_TRY_AGAIN, "try again later");
         return;
       }
       const pending = queue ?? [];
-      queue = null;
+      dropQueue();
       sendInitialState(conn, room);
       for (const { data, isBinary } of pending) {
-        if (rejected) break;
+        if (rejected.has(conn)) break;
         receive(data, isBinary);
       }
     });
@@ -369,6 +445,7 @@ export async function createWsServer({
     const now = Date.now();
     for (const ip of [...newRoomTimes.keys()]) recentNewRooms(ip, now);
     for (const conn of wss.clients) {
+      if (overBacklog(conn)) continue;
       if (!alive.get(conn)) {
         conn.terminate();
         continue;
