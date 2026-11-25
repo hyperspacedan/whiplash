@@ -198,6 +198,11 @@ export async function createWsServer({
     const originOk = isOriginAllowed(req.headers.origin, allowedOrigins);
     const ip = clientIp(req, env);
     wss.handleUpgrade(req, socket, head, (conn) => {
+      // First, before any rejection: ws emits 'error' for a protocol
+      // violation (e.g. an invalid or oversized frame), and an unhandled one
+      // would crash the process. ws then closes the socket itself; cleanup
+      // happens on 'close'.
+      conn.on("error", () => {});
       if (closing) {
         conn.close(CLOSE_GOING_AWAY, "server shutting down");
         return;
@@ -337,9 +342,6 @@ export async function createWsServer({
       }
     }
 
-    // ws emits 'error' for protocol violations (e.g. an oversized frame)
-    // and then closes the socket itself; cleanup happens on 'close'.
-    conn.on("error", () => {});
     conn.on("pong", () => alive.set(conn, true));
 
     conn.on("message", (data, isBinary) => {

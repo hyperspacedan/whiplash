@@ -443,6 +443,36 @@ describe("origin allowlist", () => {
   });
 });
 
+describe("a rejected connection that sends a malformed frame", () => {
+  // A masked frame with the reserved opcode 3: ws's receiver emits 'error' on it.
+  const INVALID_FRAME = Buffer.from([0x83, 0x80, 1, 2, 3, 4]);
+
+  it.each([
+    ["a foreign origin (4403)", "/r-bad", { headers: { Origin: "http://bad.test" } }, 4403],
+    ["an invalid room (4400)", "/bad%20room", { headers: { Origin: "http://ok.test" } }, 4400],
+  ] as const)("does not crash the server: %s", async (_label, path, opts, code) => {
+    const { port } = await startServer({ allowedOrigins: ["http://ok.test"] });
+    const bad = rawClient(port, path, opts);
+    bad.on("error", () => {});
+    const badClosed = closed(bad);
+    bad.once("open", () => {
+      (bad as unknown as { _socket: net.Socket })._socket.write(INVALID_FRAME);
+    });
+    expect([code, 1002, 1006]).toContain(await badClosed);
+    // Give the server's receiver time to process the frame.
+    await new Promise((r) => setTimeout(r, 50));
+
+    const health = await fetch(`http://localhost:${port}/health`);
+    expect(health.status).toBe(200);
+    await health.text();
+    const good = rawClient(port, "/r-good", { headers: { Origin: "http://ok.test" } });
+    await new Promise<void>((resolve, reject) => {
+      good.once("message", () => resolve());
+      good.once("error", reject);
+    });
+  });
+});
+
 describe("health during shutdown", () => {
   it("answers 503 once close() has begun", async () => {
     const server = await startServer();
