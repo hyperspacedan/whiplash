@@ -1,3 +1,5 @@
+import { describeDbError } from "./dbError.js";
+
 /** Replace every occurrence of each secret in `text` with `***`. */
 export function redactSecrets(
   text: string,
@@ -59,13 +61,15 @@ function dsnCredentials(dsn: string): string[] {
 }
 
 /**
- * A new Error whose message has every secret redacted. The original is not
+ * A new Error describing `err` on one line, cause first (see describeDbError:
+ * drizzle's long "Failed query" SQL text can't push the root cause past a
+ * truncated log line), with every secret redacted. The original is not
  * attached as `cause`, so nothing that logs the result can reach it.
  */
 export function redactError(
   err: unknown,
   secrets: (string | undefined)[],
 ): Error {
-  const message = err instanceof Error ? err.message : String(err);
-  return new Error(redactSecrets(message, secrets));
+  const reason = describeDbError(err, { causeFirst: true }).replace(/\s+/g, " ");
+  return new Error(redactSecrets(reason, secrets));
 }

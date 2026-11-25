@@ -11,6 +11,17 @@ describe("describeDbError", () => {
     expect(out).toContain("ECONNREFUSED");
   });
 
+  it("puts the deepest cause first with causeFirst", () => {
+    const err = new Error("Failed query: insert into boards ...", {
+      cause: new Error("connection terminated", {
+        cause: Object.assign(new Error("read failed"), { code: "ECONNRESET" }),
+      }),
+    });
+    expect(describeDbError(err, { causeFirst: true })).toBe(
+      "read failed [ECONNRESET]: connection terminated: Failed query: insert into boards ...",
+    );
+  });
+
   it("includes every message of an AggregateError", () => {
     const out = describeDbError(
       new AggregateError([new Error("first down"), new Error("second down")]),

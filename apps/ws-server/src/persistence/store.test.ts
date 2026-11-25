@@ -234,6 +234,39 @@ describe("DrizzleStore error redaction", () => {
   });
 });
 
+describe("DrizzleStore error reasons", () => {
+  const url = "postgres://user:secretpw@host:5432/app";
+  // drizzle wraps the driver's error in a "Failed query" carrying the SQL and params.
+  const failing = () => {
+    throw new Error(`Failed query: insert into "boards" ${"x".repeat(300)}\nparams: r`, {
+      cause: Object.assign(new Error(`connection to ${url} refused`), {
+        code: "ECONNREFUSED",
+      }),
+    });
+  };
+  const db = { select: failing, insert: failing } as unknown as ConstructorParameters<
+    typeof DrizzleStore
+  >[0];
+  const store = new DrizzleStore(db, async () => {}, [url]);
+
+  it("leads a save error with the cause, redacted, on one line", async () => {
+    const err = (await store
+      .save("r", new Uint8Array([1]))
+      .catch((e: unknown) => e)) as Error;
+    expect(err.message.slice(0, 200)).toContain("ECONNREFUSED");
+    expect(err.message).toMatch(/^connection to \*\*\* refused/);
+    expect(err.message).toContain("Failed query");
+    expect(err.message).not.toContain("secretpw");
+    expect(err.message).not.toContain("\n");
+    expect(err.cause).toBeUndefined();
+  });
+
+  it("leads a load error with the cause too", async () => {
+    const err = (await store.load("r").catch((e: unknown) => e)) as Error;
+    expect(err.message.slice(0, 200)).toContain("ECONNREFUSED");
+  });
+});
+
 describe("postgres pool 'error' handler", () => {
   // Against the real database when DATABASE_URL is set, so the store is
   // shown to keep saving; otherwise against a pool that never connects.
