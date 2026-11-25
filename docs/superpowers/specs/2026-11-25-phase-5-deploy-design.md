@@ -82,7 +82,8 @@ logs a warning and uses the default), so a self-hoster can loosen them. The defa
 the 512 MB instance.
 
 ### 5.1 Who is connecting
-- **Client IP** (`clientIp(req, env)`): `TRUSTED_IP_HEADER` (env, e.g. `true-client-ip`) if set.
+- **Client IP** (`clientIp(req, env)`): `TRUSTED_IP_HEADER` (env, e.g. `true-client-ip`) if set
+  (explicit config always beats platform detection, on both servers).
   Else `true-client-ip` when `RENDER=true`. Else the socket's remote address. Never the leftmost
   `X-Forwarded-For` entry.
 - **Origin allowlist:** `ALLOWED_ORIGINS` is a comma-separated list of exact origins
@@ -98,16 +99,19 @@ the 512 MB instance.
 | Limit | Default | When exceeded |
 |---|---|---|
 | `server.maxConnections` (TCP) | 500 | the socket is refused by Node |
-| Open WebSockets per client IP | 20 | accept, then close **4429** "too many connections" |
-| Rooms in memory | 50 | a connection that would create room 51: close **4503** "server busy" (existing rooms still join) |
+| Open WebSockets per client IP | 50 (a class behind one NAT fits) | accept, then close **4430** "too many connections" (**permanent**, no retry) |
+| Rooms in memory (connected, loading *and* idle-lingering all count) | 50 | at the cap, first **evict the least-recently-used idle room** (no connections) whose flush succeeds, honouring §8.2 backoff; a dirty room that can't flush is not evictable. Only if nothing is evictable: close **4503** "server busy" (existing rooms still join) |
+| New rooms created per client IP | 10 per minute | close **4429** |
 | Connections per room | 50 | close **4503** |
 | Awareness client ids one connection may control | 4 | close 1003 (a protocol violation, like other bad messages) |
 | Message rate per connection | token bucket: 60 msg/s sustained, burst 300 | close **4429** "rate limited" |
 | Byte rate per connection | token bucket: 1 MiB/s sustained, burst 8 MiB (fits a 4 MiB import) | close **4429** |
-| Pre-load queue per connection | 256 messages **and** 8 MiB | close 1013 (existing) |
-| Outbound backlog (`bufferedAmount`) | 8 MiB, checked on each send and each heartbeat | `terminate()` |
+| Pre-load queue per connection | 256 messages **and** 4 MiB | close 1013 (existing) |
+| Pre-load queue, process-wide | 64 MiB total | close 1013 |
+| Outbound backlog (`bufferedAmount`) per connection | 4 MiB, checked on each send and each heartbeat | `terminate()` |
+| Outbound backlog, process-wide | 64 MiB total (sum of `bufferedAmount`, sampled on send/heartbeat) | new connections close **4503** until it drops |
 
-Worst-case room memory is 50 × 4 MiB = 200 MB, which leaves headroom in 512 MB.
+Worst-case encoded room size is 50 × 4 MiB = 200 MB. Yjs heap is a multiple of that, but real boards are far below the cap. The process-wide byte budgets bound queues and backlogs regardless of connection count. The byte-rate burst is a token count, not memory.
 `NODE_OPTIONS=--max-old-space-size=384` is set in the image.
 
 ### 5.3 Bad frames
@@ -127,7 +131,8 @@ Worst-case room memory is 50 × 4 MiB = 200 MB, which leaves headroom in 512 MB.
 
 ### 5.5 `/health`
 `GET /health` returns `200` with JSON `{"ok":true,"persistence":"postgres"|"pglite"|"disabled",
-"rooms":<n>}`. It **never queries the database**. While the server is shutting down it returns 503.
+"rooms":<n>}`. It **never queries the database**. It never returns 200 once shutdown has begun
+(503 for any request that still reaches it); the shutdown order itself is unchanged.
 Render's `healthCheckPath` is `/health`.
 
 ## 6. Waking-up experience (web)
@@ -147,6 +152,10 @@ Render's `healthCheckPath` is `/health`.
 - **Close codes → notices** (extends Phase 4's `closeNotice`): 4403 → "This site isn't allowed to
   connect to the collaboration server." (permanent: no retry loop toast spam). 4429 → "You're
   sending changes too fast; reconnecting shortly." 4503 → "The server is busy. Trying again…".
+  4430 → "Too many open connections from your network. Close some tabs and reload." (permanent).
+  **Retry policy:** `reconnect.ts` currently treats all of 4400–4499 as permanent. 4429 and 4503
+  become *retryable after a cool-down* (10 s, then the provider's normal backoff), so an immediate
+  reconnect doesn't trip the limit again. 4403, 4413 and 4430 stay permanent.
 - **Presence stack cap:** at most 5 avatars, then a "+N" chip whose tooltip lists the rest.
 
 ## 7. `/api/critique` hardening (web)
@@ -155,8 +164,8 @@ Render's `healthCheckPath` is `/health`.
   present and doesn't match the request's own origin (from `x-forwarded-host`/`host` and
   `x-forwarded-proto`) gets `403` with code `bad_request`. A missing `Origin` is allowed: browsers
   always send it on these POSTs, and non-browser callers are covered by the rate limits.
-- **Trusted client IP:** `clientIp(req)` uses `x-real-ip` when `VERCEL=1`, `TRUSTED_IP_HEADER` if
-  set, else `'local'`. The leftmost-XFF logic is removed.
+- **Trusted client IP:** `clientIp(req)` uses `TRUSTED_IP_HEADER` if set, else `x-real-ip` when
+  `VERCEL=1`, else `'local'`. The leftmost-XFF logic is removed.
 - **User-key path rate limit:** 30 requests per 10 min per IP (the server-key path stays 10 per
   10 min), using the existing limiter. Same 429 shape.
 - **Base URLs for OpenAI-compatible providers** stay open to any public https host (OpenRouter,
@@ -231,10 +240,20 @@ Render's `healthCheckPath` is `/health`.
     shows, then the pill goes Live and edits made while waking sync.
   - Smoke target: the smoke subset honours `E2E_BASE_URL` / `E2E_WS_URL`, so the user can run it
     against the real deployment later.
-- **CI:** adds the Docker image build and the `deploy-stack` job.
+- **CI:** a separate `deploy-stack` job on every PR, on its own runner (no port clash with the
+  existing job's Postgres service), in parallel with the main job. It builds the image and runs the spec.
 - **Gate:** `npm run build`, all unit tests, full Playwright, all green.
 
-## 11. Left to the builder
+## 11. Builder-check rulings (my calls)
+- The room cap counts every room in memory. Clean idle rooms are evicted least-recently-used first, before any connection is refused. New rooms are also limited per IP.
+- The per-IP socket cap is raised from 20 to 50 and gets its own permanent close code, 4430.
+- Pre-load queues and outbound backlogs get process-wide 64 MiB budgets. The per-connection caps are halved to 4 MiB.
+- 4429 and 4503 retry after a 10 s cool-down. 4403, 4413 and 4430 are permanent.
+- `/health` never returns 200 while closing. The shutdown order is unchanged.
+- `TRUSTED_IP_HEADER` beats platform detection everywhere.
+- `deploy-stack` runs as its own CI job on every PR.
+
+## 12. Left to the builder
 - Exact token-bucket implementation and where the rate checks sit in `setupConnection`.
 - Wording of log lines (subject to the redaction anti-goal).
 - Whether the "+N" chip is a popover or a tooltip.
