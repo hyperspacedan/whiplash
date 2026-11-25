@@ -99,14 +99,20 @@ function textUpdate(key: string, bytes: number): Uint8Array {
   return update;
 }
 
-/** An awareness message setting a small state for each [clientId, clock]. */
-function awarenessMessage(entries: [number, number][]): Uint8Array {
+/**
+ * An awareness message setting a small state for each [clientId, clock], or
+ * removing the id (a null state) when the third element is "remove".
+ */
+function awarenessMessage(
+  entries: [number, number, "remove"?][],
+): Uint8Array {
   const update = encoding.createEncoder();
   encoding.writeVarUint(update, entries.length);
-  for (const [clientId, clock] of entries) {
+  for (const [clientId, clock, remove] of entries) {
     encoding.writeVarUint(update, clientId);
     encoding.writeVarUint(update, clock);
-    encoding.writeVarString(update, JSON.stringify({ user: `u${clientId}` }));
+    const state = remove ? null : { user: `u${clientId}` };
+    encoding.writeVarString(update, JSON.stringify(state));
   }
   const message = encoding.createEncoder();
   encoding.writeVarUint(message, messageAwareness);
@@ -318,7 +324,67 @@ describe("awareness client ids", () => {
   });
 });
 
+describe("awareness client ids re-added after removal", () => {
+  it("still counts them, so new ids past the cap close 1003", async () => {
+    const server = await startServer({ limits: { maxAwarenessIds: 2 } });
+    const a = rawClient(server.port, "readd");
+    await firstMessage(a);
+    const states = server.rooms.get("readd").awareness.getStates();
+    a.send(awarenessMessage([[1, 1], [2, 1]]));
+    await waitFor(() => states.size === 2);
+    a.send(awarenessMessage([[1, 2, "remove"], [2, 2, "remove"]]));
+    await waitFor(() => states.size === 0);
+    a.send(awarenessMessage([[1, 3], [2, 3]]));
+    await waitFor(() => states.size === 2);
+    expect(a.readyState).toBe(WebSocket.OPEN);
+    const code = closed(a);
+    a.send(awarenessMessage([[3, 1]]));
+    expect(await code).toBe(CLOSE_UNSUPPORTED);
+    expect(states.has(3)).toBe(false);
+  });
+
+  it("removes them when the connection closes", async () => {
+    const server = await startServer();
+    const a = rawClient(server.port, "ghost");
+    const b = rawClient(server.port, "ghost");
+    await Promise.all([firstMessage(a), firstMessage(b)]);
+    const room = server.rooms.get("ghost");
+    const states = room.awareness.getStates();
+    a.send(awarenessMessage([[1, 1]]));
+    await waitFor(() => states.size === 1);
+    a.send(awarenessMessage([[1, 2, "remove"]]));
+    await waitFor(() => states.size === 0);
+    a.send(awarenessMessage([[1, 3]]));
+    await waitFor(() => states.size === 1);
+    a.close();
+    await waitFor(() => room.conns.size === 1);
+    expect(states.has(1)).toBe(false);
+  });
+});
+
 describe("outbound backlog", () => {
+  it("stops applying a loading room's queued messages once it terminates", async () => {
+    let backlog = 0;
+    const store = new MemoryStore();
+    store.loadDelayMs = 200;
+    const server = await startServer({
+      store,
+      limits: { maxBacklogBytes: 1000 },
+      backlogBytes: () => backlog,
+    });
+    const a = rawClient(server.port, "drain");
+    await opened(a);
+    const code = closed(a);
+    a.send(encodeDocUpdate(textUpdate("queued", 5)));
+    await realDelay(50);
+    // The initial state sent once the room loads trips the cap.
+    backlog = 1001;
+    expect(await code).toBe(ABNORMAL_CLOSURE);
+    const room = server.rooms.get("drain");
+    await realDelay(50);
+    expect(room.doc.getText("queued").length).toBe(0);
+  });
+
   it("terminates a connection whose backlog is over the cap at a send", async () => {
     let backlog = 0;
     const server = await startServer({

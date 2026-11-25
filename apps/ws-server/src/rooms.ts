@@ -119,7 +119,10 @@ export class Room {
       ({ added, updated, removed }: AwarenessChange, origin: unknown) => {
         const controlled = this.conns.get(origin as WebSocket);
         if (controlled) {
-          for (const id of added) controlled.add(id);
+          // `updated` too: an id re-added after removal arrives as an update
+          // (its meta is kept), and must still count and be cleaned up.
+          // Echoes of other clients' states never apply, so never appear here.
+          for (const id of [...added, ...updated]) controlled.add(id);
           for (const id of removed) controlled.delete(id);
         }
         this.broadcast(

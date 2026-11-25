@@ -76,9 +76,11 @@ function rethrow(error: Error): never {
 
 /**
  * Throws if applying `update` would leave `conn` controlling more than `max`
- * client ids. Mirrors how the room records them: an id counts once the
- * update would add it to the room, and stops counting once removed. Ids the
- * room already has (another client's, echoed back) are not counted.
+ * client ids. Mirrors how the room records them: an id counts once a
+ * non-null state for it would apply (a newer clock, whether the id is new,
+ * re-added after removal, or updated), and stops counting once removed.
+ * Echoes of other clients' states carry an equal or older clock, so they
+ * never apply and are not counted.
  */
 function checkAwarenessIds(
   room: Room,
@@ -94,11 +96,10 @@ function checkAwarenessIds(
     const id = decoding.readVarUint(decoder);
     const clock = decoding.readVarUint(decoder);
     const state: unknown = JSON.parse(decoding.readVarString(decoder));
-    const known = clocks.has(id) || room.awareness.meta.has(id);
     const current = clocks.get(id) ?? room.awareness.meta.get(id)?.clock ?? 0;
     if (state === null) {
       if (current <= clock) controlled.delete(id);
-    } else if (current < clock && !known) {
+    } else if (current < clock) {
       controlled.add(id);
     }
     clocks.set(id, Math.max(current, clock));

@@ -267,6 +267,8 @@ export async function createWsServer({
     closeLog(
       `ws-server: closing a connection: ${bytes} bytes unsent, over ${limits.maxBacklogBytes}`,
     );
+    // So a pending pre-load drain stops applying its queued messages.
+    rejected.add(conn);
     conn.terminate();
     return true;
   }
