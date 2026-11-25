@@ -48,3 +48,27 @@ jobs:
           name: playwright-report
           path: apps/web/playwright-report
           if-no-files-found: ignore
+
+  # The ws-server Docker image (as Render runs it) with Postgres from docker-compose.yml and an
+  # origin allowlist, driven through `next start` (design §10). Its own runner, so its ports
+  # never meet the verify job's Postgres service.
+  deploy-stack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e:deploy -w apps/web
+        env:
+          CI: "true"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: deploy-stack-playwright-report
+          path: apps/web/playwright-report
+          if-no-files-found: ignore
