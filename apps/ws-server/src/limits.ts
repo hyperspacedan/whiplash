@@ -4,6 +4,8 @@ export interface Limits {
   maxRooms: number;
   maxConnsPerRoom: number;
   maxNewRoomsPerIpPerMin: number;
+  /** Distinct rooms one IP may hold an open connection in. */
+  maxRoomsPerIp: number;
   maxAwarenessIds: number;
   msgRate: number;
   msgBurst: number;
@@ -21,6 +23,7 @@ export const DEFAULT_LIMITS: Limits = {
   maxRooms: 50,
   maxConnsPerRoom: 50,
   maxNewRoomsPerIpPerMin: 10,
+  maxRoomsPerIp: 25,
   maxAwarenessIds: 4,
   msgRate: 120,
   msgBurst: 600,
@@ -38,6 +41,7 @@ const ENV_NAMES: Record<keyof Limits, string> = {
   maxRooms: "WS_MAX_ROOMS",
   maxConnsPerRoom: "WS_MAX_CONNS_PER_ROOM",
   maxNewRoomsPerIpPerMin: "WS_MAX_NEW_ROOMS_PER_IP_PER_MIN",
+  maxRoomsPerIp: "WS_MAX_ROOMS_PER_IP",
   maxAwarenessIds: "WS_MAX_AWARENESS_IDS",
   msgRate: "WS_MSG_RATE",
   msgBurst: "WS_MSG_BURST",

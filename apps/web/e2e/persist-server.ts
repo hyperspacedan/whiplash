@@ -38,6 +38,7 @@ export async function startPersistServer(opts: { dataDir: string; port?: number 
       WS_MAX_CONNS_PER_IP: "1000",
       WS_MAX_ROOMS: "10000",
       WS_MAX_NEW_ROOMS_PER_IP_PER_MIN: "100000",
+      WS_MAX_ROOMS_PER_IP: "10000",
       DATABASE_URL: databaseUrl,
       ...(databaseUrl ? {} : { WHIPLASH_DATA_DIR: opts.dataDir }),
     },

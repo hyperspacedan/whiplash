@@ -36,6 +36,7 @@ export default defineConfig({
         WS_MAX_CONNS_PER_IP: "1000",
         WS_MAX_ROOMS: "10000",
         WS_MAX_NEW_ROOMS_PER_IP_PER_MIN: "100000",
+        WS_MAX_ROOMS_PER_IP: "10000",
       },
       url: "http://localhost:1334/health",
       reuseExistingServer,

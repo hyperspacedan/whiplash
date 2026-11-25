@@ -8,6 +8,11 @@ describe("readLimits", () => {
     expect(warnings).toEqual([]);
   });
 
+  it("caps the rooms one IP may hold at 25 by default, overridable by WS_MAX_ROOMS_PER_IP", () => {
+    expect(DEFAULT_LIMITS.maxRoomsPerIp).toBe(25);
+    expect(readLimits({ WS_MAX_ROOMS_PER_IP: "3" }, () => {}).maxRoomsPerIp).toBe(3);
+  });
+
   it("applies a valid override", () => {
     expect(readLimits({ WS_MSG_RATE: "200" }, () => {}).msgRate).toBe(200);
   });

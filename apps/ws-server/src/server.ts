@@ -12,7 +12,7 @@ import {
 } from "./protocol.js";
 import { SHUTDOWN_FLUSH_MS, SHUTDOWN_SETTLE_MS } from "./persistence/saver.js";
 import type { BoardStore } from "./persistence/store.js";
-import { clientIp, isOriginAllowed } from "./admission.js";
+import { clientIp, ipBucket, isOriginAllowed } from "./admission.js";
 import { DEFAULT_LIMITS, type Limits } from "./limits.js";
 import { createRateLimitedLog } from "./rateLog.js";
 import { createTokenBucket } from "./tokenBucket.js";
@@ -160,8 +160,11 @@ export async function createWsServer({
   let closing: Promise<void> | null = null;
   /** Set by close({ fast: true }): sockets are terminated without a grace. */
   let fast = false;
+  // Per-IP state is keyed by ipBucket(), so an IPv6 /64 counts as one IP.
   /** Open connections per client IP. */
   const connsPerIp = new Map<string, number>();
+  /** Per client IP: the rooms it has open connections in, with how many. */
+  const roomsPerIp = new Map<string, Map<string, number>>();
   /** When each client IP created its recent rooms, oldest first. */
   const newRoomTimes = new Map<string, number[]>();
   /** Connections being closed by the server; their later messages are ignored. */
@@ -196,7 +199,7 @@ export async function createWsServer({
     }
     const roomId = roomFromRequest(req);
     const originOk = isOriginAllowed(req.headers.origin, allowedOrigins);
-    const ip = clientIp(req, env);
+    const ip = ipBucket(clientIp(req, env));
     wss.handleUpgrade(req, socket, head, (conn) => {
       // First, before any rejection: ws emits 'error' for a protocol
       // violation (e.g. an invalid or oversized frame), and an unhandled one
@@ -225,6 +228,12 @@ export async function createWsServer({
   function admit(conn: WebSocket, ip: string, roomId: string): Room | null {
     if ((connsPerIp.get(ip) ?? 0) >= limits.maxConnsPerIp) {
       rejectConn(conn, CLOSE_TOO_MANY_CONNECTIONS, "too many connections");
+      return null;
+    }
+    // So one IP can't hold every room slot and lock everyone else out.
+    const held = roomsPerIp.get(ip);
+    if (!held?.has(roomId) && (held?.size ?? 0) >= limits.maxRoomsPerIp) {
+      rejectConn(conn, CLOSE_BUSY, "server busy");
       return null;
     }
     if (totalBacklog(conn) > limits.maxBacklogBytesTotal) {
@@ -305,6 +314,9 @@ export async function createWsServer({
     // a connection that leaves while the room is still loading.
     room.conns.set(conn, new Set());
     connsPerIp.set(ip, (connsPerIp.get(ip) ?? 0) + 1);
+    const held = roomsPerIp.get(ip) ?? new Map<string, number>();
+    held.set(room.id, (held.get(room.id) ?? 0) + 1);
+    roomsPerIp.set(ip, held);
     alive.set(conn, true);
     onSend(conn, () => overBacklog(conn));
     const messages = createTokenBucket(limits.msgRate, limits.msgBurst, rateClock);
@@ -390,6 +402,10 @@ export async function createWsServer({
       const left = (connsPerIp.get(ip) ?? 1) - 1;
       if (left > 0) connsPerIp.set(ip, left);
       else connsPerIp.delete(ip);
+      const inRoom = (held.get(room.id) ?? 1) - 1;
+      if (inRoom > 0) held.set(room.id, inRoom);
+      else held.delete(room.id);
+      if (held.size === 0 && roomsPerIp.get(ip) === held) roomsPerIp.delete(ip);
       const controlled = room.conns.get(conn);
       room.conns.delete(conn);
       if (controlled && controlled.size > 0) {

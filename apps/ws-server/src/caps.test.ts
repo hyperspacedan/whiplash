@@ -42,9 +42,15 @@ async function startServer(
   return server;
 }
 
-/** A raw client; every connection comes from 127.0.0.1. */
-function open(port: number, room: string): WebSocket {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/${room}`);
+/** The header the per-IP tests name their client address in. */
+const IP_HEADER = "x-test-ip";
+
+/** A raw client from 127.0.0.1, or from `ip` when the server trusts IP_HEADER. */
+function open(port: number, room: string, ip?: string): WebSocket {
+  const ws = new WebSocket(
+    `ws://127.0.0.1:${port}/${room}`,
+    ip ? { headers: { [IP_HEADER]: ip } } : {},
+  );
   ws.on("error", () => {});
   sockets.add(ws);
   return ws;
@@ -58,14 +64,18 @@ function outcome(ws: WebSocket): Promise<"admitted" | number> {
   });
 }
 
-async function connect(port: number, room: string): Promise<WebSocket> {
-  const ws = open(port, room);
+async function connect(port: number, room: string, ip?: string): Promise<WebSocket> {
+  const ws = open(port, room, ip);
   expect(await outcome(ws)).toBe("admitted");
   return ws;
 }
 
-async function attempt(port: number, room: string): Promise<"admitted" | number> {
-  return outcome(open(port, room));
+async function attempt(
+  port: number,
+  room: string,
+  ip?: string,
+): Promise<"admitted" | number> {
+  return outcome(open(port, room, ip));
 }
 
 async function waitFor(predicate: () => boolean, timeoutMs = 2000): Promise<void> {
@@ -92,6 +102,65 @@ describe("per-IP connection cap", () => {
     expect(await attempt(server.port, "c")).toBe(CLOSE_TOO_MANY_CONNECTIONS);
     await leave(server, first, "a");
     expect(await attempt(server.port, "c")).toBe("admitted");
+  });
+});
+
+describe("rooms held per IP", () => {
+  it("closes a connection to a third distinct room with 4503; a held room still admits", async () => {
+    const server = await startServer({ limits: { maxRoomsPerIp: 2 } });
+    const a = await connect(server.port, "a");
+    await connect(server.port, "b");
+    expect(await attempt(server.port, "c")).toBe(CLOSE_BUSY);
+    expect(server.rooms.has("c")).toBe(false);
+    // Another connection to a room the IP already holds is fine.
+    expect(await attempt(server.port, "a")).toBe("admitted");
+    // Rooms are held while the IP has a connection in them.
+    const r = server.rooms.get("a");
+    a.close();
+    await waitFor(() => r.conns.size === 1);
+    expect(await attempt(server.port, "c")).toBe(CLOSE_BUSY);
+  });
+
+  it("frees the slot once the IP's last connection to a room leaves", async () => {
+    const server = await startServer({ limits: { maxRoomsPerIp: 2 } });
+    const a = await connect(server.port, "a");
+    await connect(server.port, "b");
+    await leave(server, a, "a");
+    expect(await attempt(server.port, "c")).toBe("admitted");
+  });
+
+  it("leaves room for other IPs to open boards", async () => {
+    const server = await startServer({
+      env: { TRUSTED_IP_HEADER: IP_HEADER },
+      limits: { maxRooms: 3, maxRoomsPerIp: 2 },
+    });
+    await connect(server.port, "a", "203.0.113.1");
+    await connect(server.port, "b", "203.0.113.1");
+    expect(await attempt(server.port, "c", "203.0.113.1")).toBe(CLOSE_BUSY);
+    expect(await attempt(server.port, "c", "198.51.100.2")).toBe("admitted");
+  });
+});
+
+describe("IPv6 clients", () => {
+  it("count two addresses in the same /64 as one IP, and another /64 separately", async () => {
+    const server = await startServer({
+      env: { TRUSTED_IP_HEADER: IP_HEADER },
+      limits: { maxConnsPerIp: 1 },
+    });
+    await connect(server.port, "a", "2001:db8:1:2::1");
+    expect(await attempt(server.port, "b", "2001:db8:1:2::ffff")).toBe(
+      CLOSE_TOO_MANY_CONNECTIONS,
+    );
+    expect(await attempt(server.port, "b", "2001:db8:1:3::1")).toBe("admitted");
+  });
+
+  it("share the rooms-held cap within a /64", async () => {
+    const server = await startServer({
+      env: { TRUSTED_IP_HEADER: IP_HEADER },
+      limits: { maxRoomsPerIp: 1 },
+    });
+    await connect(server.port, "a", "2001:db8:1:2::1");
+    expect(await attempt(server.port, "b", "2001:db8:1:2::2")).toBe(CLOSE_BUSY);
   });
 });
 

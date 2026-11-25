@@ -2,6 +2,7 @@ import type http from "node:http";
 import { describe, expect, it } from "vitest";
 import {
   clientIp,
+  ipBucket,
   isOriginAllowed,
   parseAllowedOrigins,
 } from "./admission.js";
@@ -61,5 +62,27 @@ describe("parseAllowedOrigins", () => {
   it("is null when unset or empty", () => {
     expect(parseAllowedOrigins("")).toBeNull();
     expect(parseAllowedOrigins(undefined)).toBeNull();
+  });
+});
+
+describe("ipBucket", () => {
+  it("leaves IPv4, IPv4-mapped and non-address keys unchanged", () => {
+    expect(ipBucket("203.0.113.7")).toBe("203.0.113.7");
+    expect(ipBucket("::ffff:203.0.113.7")).toBe("::ffff:203.0.113.7");
+    expect(ipBucket("unknown")).toBe("unknown");
+  });
+
+  it("groups IPv6 addresses by /64", () => {
+    const bucket = "2001:db8:1:2::/64";
+    expect(ipBucket("2001:db8:1:2::1")).toBe(bucket);
+    expect(ipBucket("2001:db8:1:2:ffff:ffff:ffff:ffff")).toBe(bucket);
+    expect(ipBucket("2001:0DB8:0001:0002:aaaa::9")).toBe(bucket);
+    expect(ipBucket("2001:db8:1:3::1")).toBe("2001:db8:1:3::/64");
+  });
+
+  it("handles a leading ::, an embedded IPv4 tail and a zone id", () => {
+    expect(ipBucket("::1")).toBe("0:0:0:0::/64");
+    expect(ipBucket("64:ff9b::198.51.100.1")).toBe("64:ff9b:0:0::/64");
+    expect(ipBucket("fe80::1%eth0")).toBe("fe80:0:0:0::/64");
   });
 });
