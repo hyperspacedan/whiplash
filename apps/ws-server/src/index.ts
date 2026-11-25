@@ -1,10 +1,12 @@
 import { openStore, resolveDataDir } from "./persistence/store.js";
-import { parsePort } from "./port.js";
+import { parseAllowedOrigins } from "./admission.js";
+import { readLimits } from "./limits.js";
+import { resolvePort } from "./port.js";
 import { createWsServer } from "./server.js";
 
-const port = parsePort(process.env.WS_PORT);
+const port = resolvePort(process.env);
 if (port === null) {
-  console.error(`Invalid WS_PORT: ${process.env.WS_PORT}`);
+  console.error(`Invalid port: WS_PORT=${process.env.WS_PORT ?? ""} PORT=${process.env.PORT ?? ""}`);
   process.exit(1);
 }
 
@@ -38,9 +40,18 @@ if (opened.ok) {
   log(`PERSISTENCE DISABLED: ${opened.reason.replace(/\s+/g, " ").trim()}`);
 }
 
+const allowedOrigins = parseAllowedOrigins(process.env.ALLOWED_ORIGINS);
+if (allowedOrigins === null && process.env.NODE_ENV === "production") {
+  log("ALLOWED_ORIGINS is unset: any site can connect");
+}
+
 const server = await createWsServer({
   port,
   log,
+  limits: readLimits(process.env, log),
+  allowedOrigins,
+  env: process.env,
+  persistence: opened.ok ? opened.kind : "disabled",
   store: opened.ok ? opened.store : null,
   saveDebounceMs: positiveInt(process.env.WS_SAVE_DEBOUNCE_MS),
   saveMaxWaitMs: positiveInt(process.env.WS_SAVE_MAX_WAIT_MS),

@@ -1,3 +1,4 @@
+import http from "node:http";
 import net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
@@ -161,11 +162,11 @@ function awarenessMessage(name: string): { clientId: number; bytes: Uint8Array }
 }
 
 describe("http", () => {
-  it("answers GET /health with 200 ok and anything else with 404", async () => {
+  it("answers GET /health with 200 JSON and anything else with 404", async () => {
     const { port } = await startServer();
     const health = await fetch(`http://localhost:${port}/health`);
     expect(health.status).toBe(200);
-    expect(await health.text()).toBe("ok");
+    expect(await health.json()).toEqual({ ok: true, persistence: "disabled", rooms: 0 });
     const nope = await fetch(`http://localhost:${port}/nope`);
     expect(nope.status).toBe(404);
     await nope.text();
@@ -301,7 +302,7 @@ describe("robustness", () => {
     expect(closeCodeAfterHandshake(raw.received())).toBe(4400);
     expect(rooms.size).toBe(0);
     const health = await fetch(`http://localhost:${port}/health`);
-    expect(await health.text()).toBe("ok");
+    expect(await health.json()).toEqual({ ok: true, persistence: "disabled", rooms: 0 });
   });
 
   it("logs the room and reason, never the bytes, when it closes a client", async () => {
@@ -345,7 +346,7 @@ describe("robustness", () => {
     expect(await rawClosed).toBe(1009);
 
     const health = await fetch(`http://localhost:${port}/health`);
-    expect(await health.text()).toBe("ok");
+    expect(((await health.json()) as { ok: boolean }).ok).toBe(true);
   });
 });
 
@@ -415,5 +416,53 @@ describe("room lifecycle", () => {
     expect(rooms.size).toBe(1);
     expect(rooms.get("r-rejoin")).toBe(room);
     expect(room.conns.size).toBe(1);
+  });
+});
+
+describe("origin allowlist", () => {
+  it("closes a disallowed or missing Origin with 4403 and accepts an allowed one", async () => {
+    const { port, rooms } = await startServer({
+      allowedOrigins: ["http://ok.test"],
+    });
+    const bad = rawClient(port, "/r-origin", {
+      headers: { Origin: "http://bad.test" },
+    });
+    expect(await closed(bad)).toBe(4403);
+    const none = rawClient(port, "/r-origin");
+    expect(await closed(none)).toBe(4403);
+    expect(rooms.size).toBe(0);
+
+    const good = rawClient(port, "/r-origin-ok", {
+      headers: { Origin: "http://ok.test" },
+    });
+    const first = await new Promise<Buffer>((resolve, reject) => {
+      good.once("message", (d) => resolve(d as Buffer));
+      good.once("error", reject);
+    });
+    expect(first.length).toBeGreaterThan(0);
+    expect(rooms.size).toBe(1);
+  });
+});
+
+describe("health during shutdown", () => {
+  it("never answers 200 once close() has begun", async () => {
+    const server = await startServer();
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    const get = () =>
+      new Promise<number | "error">((resolve) => {
+        const r = http.get(
+          { port: server.port, path: "/health", agent },
+          (res) => {
+            res.resume();
+            resolve(res.statusCode ?? 0);
+          },
+        );
+        r.on("error", () => resolve("error"));
+      });
+    expect(await get()).toBe(200);
+    const closing = server.close();
+    expect(await get()).not.toBe(200);
+    await closing;
+    agent.destroy();
   });
 });

@@ -11,6 +11,8 @@ import {
 } from "./protocol.js";
 import { SHUTDOWN_FLUSH_MS } from "./persistence/saver.js";
 import type { BoardStore } from "./persistence/store.js";
+import { isOriginAllowed } from "./admission.js";
+import { DEFAULT_LIMITS, type Limits } from "./limits.js";
 import { type Room, RoomRegistry, RoomTooLargeError } from "./rooms.js";
 
 export const MAX_PAYLOAD = 5 * 1024 * 1024;
@@ -23,6 +25,14 @@ const MAX_REASON_LENGTH = 200;
 export const CLOSE_INVALID_ROOM = 4400;
 export const CLOSE_UNSUPPORTED = 1003;
 export const CLOSE_GOING_AWAY = 1001;
+/** The Origin header is not on the allowlist. */
+export const CLOSE_ORIGIN_NOT_ALLOWED = 4403;
+/** The connection exceeded its message or byte rate. */
+export const CLOSE_RATE_LIMITED = 4429;
+/** A connection, room or per-IP cap is full. */
+export const CLOSE_TOO_MANY_CONNECTIONS = 4430;
+/** The server is over a memory-protection cap; retry later. */
+export const CLOSE_BUSY = 4503;
 /** A room would grow past its size cap. */
 export const CLOSE_ROOM_TOO_LARGE = 4413;
 /** Retryable: a room's load failed or timed out, or its pre-load queue overflowed. */
@@ -47,6 +57,14 @@ export interface WsServerOptions {
   maxRoomBytes?: number;
   /** How long close() waits for dirty rooms to save. */
   shutdownFlushMs?: number;
+  /** Overrides for DEFAULT_LIMITS. */
+  limits?: Partial<Limits>;
+  /** Allowed Origin header values; absent or null allows every origin. */
+  allowedOrigins?: string[] | null;
+  /** Environment read by clientIp (TRUSTED_IP_HEADER, RENDER). */
+  env?: NodeJS.ProcessEnv;
+  /** Reported by /health. */
+  persistence?: "postgres" | "pglite" | "disabled";
 }
 
 export interface WsServer {
@@ -94,7 +112,13 @@ export async function createWsServer({
   saveMaxWaitMs,
   maxRoomBytes,
   shutdownFlushMs = SHUTDOWN_FLUSH_MS,
+  limits: limitOverrides,
+  allowedOrigins = null,
+  persistence = "disabled",
 }: WsServerOptions): Promise<WsServer> {
+  // Enforced by later admission checks; merged here so every check shares one view.
+  const limits: Limits = { ...DEFAULT_LIMITS, ...limitOverrides };
+  void limits;
   const rooms = new RoomRegistry({
     idleMs: roomIdleMs,
     store,
@@ -113,8 +137,16 @@ export async function createWsServer({
 
   const server = http.createServer((req, res) => {
     if (req.method === "GET" && req.url === "/health") {
-      res.writeHead(200, { "Content-Type": "text/plain" });
-      res.end("ok");
+      if (closing) {
+        res.writeHead(503, {
+          "Content-Type": "application/json",
+          Connection: "close",
+        });
+        res.end(JSON.stringify({ ok: false, closing: true }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, persistence, rooms: rooms.size }));
       return;
     }
     res.writeHead(404, { "Content-Type": "text/plain" });
@@ -129,9 +161,15 @@ export async function createWsServer({
       return;
     }
     const roomId = roomFromRequest(req);
+    const originOk = isOriginAllowed(req.headers.origin, allowedOrigins);
     wss.handleUpgrade(req, socket, head, (conn) => {
       if (closing) {
         conn.close(CLOSE_GOING_AWAY, "server shutting down");
+        return;
+      }
+      // Accepted first so the client sees a close code, not an HTTP error.
+      if (!originOk) {
+        conn.close(CLOSE_ORIGIN_NOT_ALLOWED, "origin not allowed");
         return;
       }
       if (roomId === null) {
