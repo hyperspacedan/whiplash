@@ -327,6 +327,15 @@ export class RoomRegistry {
     return this.rooms.has(id);
   }
 
+  /** Whether admit(id) would return a room; changes nothing. */
+  canAdmit(id: string): boolean {
+    if (this.rooms.has(id) || this.rooms.size < this.maxRooms) return true;
+    for (const room of this.rooms.values()) {
+      if (room.conns.size === 0 && !room.dirty) return true;
+    }
+    return false;
+  }
+
   /**
    * The room for a new connection: an existing one, or a new one while under
    * maxRooms. At the cap, evicts the least-recently-used room that has no

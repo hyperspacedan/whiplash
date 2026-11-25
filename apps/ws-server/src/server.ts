@@ -204,23 +204,23 @@ export async function createWsServer({
       return null;
     }
     const isNew = !rooms.has(roomId);
+    const now = Date.now();
+    // Probed first, so a rate-limited attempt neither loads a room nor
+    // evicts one, while a full registry still answers 4503 ahead of 4429.
+    if (
+      isNew &&
+      rooms.canAdmit(roomId) &&
+      recentNewRooms(ip, now).length >= limits.maxNewRoomsPerIpPerMin
+    ) {
+      conn.close(CLOSE_RATE_LIMITED, "rate limited");
+      return null;
+    }
     const room = rooms.admit(roomId);
     if (room === null) {
       conn.close(CLOSE_BUSY, "server busy");
       return null;
     }
-    if (isNew) {
-      const now = Date.now();
-      const times = recentNewRooms(ip, now);
-      if (times.length >= limits.maxNewRoomsPerIpPerMin) {
-        // Nothing has joined it, so it goes again at once.
-        rooms.discard(room);
-        conn.close(CLOSE_RATE_LIMITED, "rate limited");
-        return null;
-      }
-      times.push(now);
-      newRoomTimes.set(ip, times);
-    }
+    if (isNew) newRoomTimes.set(ip, [...recentNewRooms(ip, now), now]);
     if (room.conns.size >= limits.maxConnsPerRoom) {
       conn.close(CLOSE_BUSY, "server busy");
       return null;

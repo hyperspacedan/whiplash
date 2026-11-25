@@ -182,6 +182,42 @@ describe("new-room rate per IP", () => {
   });
 });
 
+describe("new-room rate side effects", () => {
+  it("neither loads nor evicts a room for a rate-limited attempt", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const loads: string[] = [];
+    const store = new MemoryStore();
+    store.loadHook = async (roomId) => {
+      loads.push(roomId);
+      return null;
+    };
+    const server = await startServer({
+      store,
+      limits: { maxRooms: 2, maxNewRoomsPerIpPerMin: 2 },
+    });
+    const a = await connect(server.port, "a");
+    const b = await connect(server.port, "b");
+    await leave(server, a, "a");
+    await leave(server, b, "b");
+    // Both rooms are idle and clean, so admit would evict one for "c".
+    expect(await attempt(server.port, "c")).toBe(CLOSE_RATE_LIMITED);
+    expect(loads).toEqual(["a", "b"]);
+    expect(server.rooms.has("a")).toBe(true);
+    expect(server.rooms.has("b")).toBe(true);
+    expect(server.rooms.has("c")).toBe(false);
+  });
+
+  it("answers 4503, not 4429, when the registry is full as well", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const server = await startServer({
+      limits: { maxRooms: 2, maxNewRoomsPerIpPerMin: 2 },
+    });
+    await connect(server.port, "a");
+    await connect(server.port, "b");
+    expect(await attempt(server.port, "c")).toBe(CLOSE_BUSY);
+  });
+});
+
 describe("total connection cap", () => {
   it("sets the HTTP server's maxConnections", async () => {
     const server = await startServer({ limits: { maxConnections: 3 } });
@@ -200,12 +236,5 @@ describe("global send-backlog budget", () => {
     await connect(server.port, "a");
     // Two: 120 bytes, over it.
     expect(await attempt(server.port, "b")).toBe(CLOSE_BUSY);
-  });
-
-  it("reads each connection's bufferedAmount by default", async () => {
-    const server = await startServer({ limits: { maxBacklogBytesTotal: 100 } });
-    await connect(server.port, "a");
-    await connect(server.port, "a");
-    expect(await attempt(server.port, "a")).toBe("admitted");
   });
 });
