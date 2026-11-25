@@ -18,7 +18,9 @@ export function redactSecrets(
         all.add(`${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}@`);
       }
     } catch {
-      // not a URL: redact it as a plain string
+      // Not a URL: redact it as a plain string, plus the user and password
+      // of a key=value DSN.
+      for (const value of dsnCredentials(secret)) all.add(value);
     }
   }
   let out = text;
@@ -27,6 +29,20 @@ export function redactSecrets(
     out = out.split(s).join("***");
   }
   return out;
+}
+
+/** The values of `user=` and `password=` in a key=value DSN, quoted and unquoted. */
+function dsnCredentials(dsn: string): string[] {
+  const values: string[] = [];
+  const pattern = /(?:^|\s)(?:user|password)\s*=\s*('(?:[^'\\]|\\.)*'|\S+)/g;
+  for (const [, raw] of dsn.matchAll(pattern)) {
+    values.push(raw);
+    if (raw.startsWith("'")) {
+      const inner = raw.slice(1, -1).replace(/\\(.)/g, "$1");
+      if (inner) values.push(inner);
+    }
+  }
+  return values;
 }
 
 /**

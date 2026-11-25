@@ -1,4 +1,3 @@
-import http from "node:http";
 import net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
@@ -445,24 +444,30 @@ describe("origin allowlist", () => {
 });
 
 describe("health during shutdown", () => {
-  it("never answers 200 once close() has begun", async () => {
+  it("answers 503 once close() has begun", async () => {
     const server = await startServer();
-    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
-    const get = () =>
-      new Promise<number | "error">((resolve) => {
-        const r = http.get(
-          { port: server.port, path: "/health", agent },
-          (res) => {
-            res.resume();
-            resolve(res.statusCode ?? 0);
-          },
-        );
-        r.on("error", () => resolve("error"));
-      });
-    expect(await get()).toBe(200);
+    // A client that never answers the close handshake holds the drain open.
+    const stubborn = new WebSocket(`ws://localhost:${server.port}/r-hold`);
+    sockets.add(stubborn);
+    await new Promise((r) => stubborn.once("open", r));
+    stubborn.pause();
+
+    // A request already begun is not idle, so close() leaves its connection open.
+    const socket = net.connect(server.port, "127.0.0.1");
+    netSockets.add(socket);
+    await new Promise((r) => socket.once("connect", r));
+    const chunks: Buffer[] = [];
+    socket.on("data", (c: Buffer) => chunks.push(c));
+    const ended = new Promise((r) => socket.once("close", r));
+    socket.write("GET /health HTTP/1.1\r\nHost: x\r\n");
+    await new Promise((r) => setTimeout(r, 50));
+
     const closing = server.close();
-    expect(await get()).not.toBe(200);
+    socket.write("\r\n");
+    await ended;
+    const response = Buffer.concat(chunks).toString();
+    expect(response.startsWith("HTTP/1.1 503")).toBe(true);
+    expect(response).toContain('{"ok":false,"closing":true}');
     await closing;
-    agent.destroy();
   });
 });

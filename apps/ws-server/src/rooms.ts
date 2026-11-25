@@ -81,6 +81,8 @@ export class Room {
   private loadGeneration = 0;
   private resolveSettled: ((outcome: LoadOutcome) => void) | null = null;
   private loadTimer: NodeJS.Timeout | undefined;
+  /** Set by haltSaves(), so a saver created later starts halted too. */
+  private savesHalted = false;
 
   constructor(
     id: string,
@@ -155,9 +157,28 @@ export class Room {
     return this.saver?.dirty ?? false;
   }
 
-  /** Saves now if dirty; resolves true once nothing is left unsaved. */
-  flush(): Promise<boolean> {
-    return this.saver?.flush() ?? Promise.resolve(true);
+  /** Whether a save is in flight. */
+  get saving(): boolean {
+    return this.saver?.saving ?? false;
+  }
+
+  /**
+   * Saves now if dirty (with `respectBackoff`, waits out a pending retry
+   * instead); resolves true once nothing is left unsaved.
+   */
+  flush(opts?: { respectBackoff?: boolean }): Promise<boolean> {
+    return this.saver?.flush(opts) ?? Promise.resolve(true);
+  }
+
+  /** From now on only flush() saves; no debounce or retry timer does. */
+  haltSaves(): void {
+    this.savesHalted = true;
+    this.saver?.halt();
+  }
+
+  /** Resolves once no save is in flight. */
+  savesSettled(): Promise<void> {
+    return this.saver?.settled() ?? Promise.resolve();
   }
 
   /**
@@ -283,6 +304,7 @@ export class Room {
         maxWaitMs: this.saveMaxWaitMs,
         log: (line) => this.log(`ws-server: room ${this.id}: ${line}`),
       });
+      if (this.savesHalted) this.saver.halt();
     }
     resolve(outcome);
   }
@@ -299,6 +321,8 @@ export class RoomRegistry {
   private readonly idleMs: number;
   private readonly maxRooms: number;
   private readonly roomOptions: RoomOptions;
+  /** Set by haltSaves(): shutdown's flushAll is the only writer left. */
+  private halted = false;
 
   constructor({
     idleMs = ROOM_IDLE_MS,
@@ -361,7 +385,7 @@ export class RoomRegistry {
         // A loading room has nothing to save; discard cancels its load.
         this.discard(evictable);
       } else {
-        if (dirtyIdle) void dirtyIdle.flush();
+        if (dirtyIdle) void dirtyIdle.flush({ respectBackoff: true });
         return null;
       }
     }
@@ -389,11 +413,11 @@ export class RoomRegistry {
 
   /** Flushes the room and schedules its drop once it has no connections left. */
   release(room: Room): void {
-    if (this.rooms.get(room.id) !== room) return;
+    if (this.halted || this.rooms.get(room.id) !== room) return;
     this.touch(room);
     if (room.conns.size > 0) return;
     this.cancelDrop(room);
-    void room.flush();
+    void room.flush({ respectBackoff: true });
     this.armDrop(room);
   }
 
@@ -435,6 +459,41 @@ export class RoomRegistry {
     }
   }
 
+  /**
+   * Stops every save but flushAll's: debounce and retry timers stop, and no
+   * room is released or dropped from now on.
+   */
+  haltSaves(): void {
+    this.halted = true;
+    for (const { timer } of this.drops.values()) clearTimeout(timer);
+    // A drop awaiting its flush sees its entry gone and stops there.
+    this.drops.clear();
+    for (const room of this.rooms.values()) room.haltSaves();
+  }
+
+  /**
+   * Waits up to `ms` for every save in flight to settle; the rooms whose
+   * save is still in flight then are abandoned (left to finish unawaited).
+   */
+  async settleSaves(ms: number): Promise<{ abandoned: number }> {
+    const saving = [...this.rooms.values()].filter((room) => room.saving);
+    if (saving.length === 0) return { abandoned: 0 };
+    let timer: NodeJS.Timeout | undefined;
+    const expired = new Promise<false>((resolve) => {
+      timer = setTimeout(() => resolve(false), ms);
+    });
+    try {
+      const settled = await Promise.all(
+        saving.map((room) =>
+          Promise.race([room.savesSettled().then(() => true), expired]),
+        ),
+      );
+      return { abandoned: settled.filter((ok) => !ok).length };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** Cancels every pending drop and destroys every room. */
   destroy(): void {
     for (const { timer } of this.drops.values()) clearTimeout(timer);
@@ -466,7 +525,7 @@ export class RoomRegistry {
       this.drops.delete(room);
       return;
     }
-    const clean = await room.flush();
+    const clean = await room.flush({ respectBackoff: true });
     // A rejoin, discard or destroy during the flush removed this drop.
     if (this.drops.get(room) !== drop) return;
     this.drops.delete(room);

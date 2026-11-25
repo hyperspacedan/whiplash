@@ -20,7 +20,7 @@ function positiveInt(value: string | undefined): number | undefined {
 // Every line goes to stdout, so one stream carries saves and shutdown.
 const log = (line: string) => console.log(line);
 
-const opened = await openStore(process.env);
+const opened = await openStore(process.env, { log });
 if (!opened.ok && opened.code === "locked") {
   // Running unpersisted beside the holder would quietly save nothing; refuse instead.
   console.error(

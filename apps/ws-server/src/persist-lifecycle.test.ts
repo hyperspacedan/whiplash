@@ -245,6 +245,35 @@ describe("saving", () => {
   });
 });
 
+describe("join/leave against a failing store", () => {
+  it("20 join/leave cycles cause at most 2 save attempts", async () => {
+    const store = new TrackingStore();
+    store.failSave = new Error("db down");
+    const server = await startServer({
+      store,
+      saveDebounceMs: 10_000,
+      saveMaxWaitMs: 10_000,
+      shutdownFlushMs: 200,
+    });
+    const started = Date.now();
+    for (let i = 0; i < 20; i++) {
+      const p = connect(server.port, "r-loop");
+      await synced(p);
+      const room = server.rooms.get("r-loop");
+      if (i === 0) {
+        p.doc.getMap("nodes").set("n", 1);
+        await waitFor(() => room.doc.getMap("nodes").get("n") === 1);
+      }
+      leave(p);
+      // The server has seen the leave, so the room is released.
+      await waitFor(() => room.conns.size === 0);
+    }
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(store.saveCalls.length).toBeGreaterThanOrEqual(1);
+    expect(store.saveCalls.length).toBeLessThanOrEqual(2);
+  });
+});
+
 describe("shutdown", () => {
   it("flushes dirty rooms and reports the ones that missed the deadline", async () => {
     const lines: string[] = [];
@@ -326,6 +355,97 @@ describe("shutdown", () => {
     expect(latest).toEqual({ first: 1, second: 2 });
     expect(storedNodes(store.rows.get("r-term"))).toEqual(latest);
     expect(lines.some((l) => l.includes("flushed 1, missed 0"))).toBe(true);
+  });
+
+  it("once close() begins, every save comes from flushAll", async () => {
+    const store = new TrackingStore();
+    store.failSave = new Error("db down");
+    const server = await startServer({ store, shutdownFlushMs: 1000 });
+    let inFlushAll = false;
+    const flushAll = server.rooms.flushAll.bind(server.rooms);
+    server.rooms.flushAll = async (ms) => {
+      inFlushAll = true;
+      try {
+        return await flushAll(ms);
+      } finally {
+        inFlushAll = false;
+      }
+    };
+    let closing = false;
+    /** For each save started after close() began: whether flushAll started it. */
+    const fromFlushAll: boolean[] = [];
+    const save = store.save.bind(store);
+    store.save = (id, state) => {
+      if (closing) fromFlushAll.push(inFlushAll);
+      return save(id, state);
+    };
+
+    const a = connect(server.port, "r-writer");
+    await synced(a);
+    a.doc.getMap("nodes").set("n", 1);
+    await waitFor(() => store.saveCalls.length === 1); // fails; retry due in 2 s
+    const failedAt = Date.now();
+
+    // A client that never answers the close handshake holds the drain open
+    // for its 1 s grace, across the moment the retry falls due.
+    const stubborn = new WebSocket(`ws://localhost:${server.port}/r-hold`);
+    await new Promise((r) => stubborn.once("open", r));
+    stubborn.pause();
+    await sleep(Math.max(0, 1300 - (Date.now() - failedAt)));
+
+    closing = true;
+    await server.close();
+    stubborn.terminate();
+    expect(fromFlushAll.length).toBeGreaterThan(0);
+    expect(fromFlushAll.every(Boolean)).toBe(true);
+  });
+
+  it("abandons a save still in flight at the deadline before closing the store", async () => {
+    const lines: string[] = [];
+    const store = new TrackingStore();
+    store.saveDelayMs = 800;
+    const events: string[] = [];
+    const server = await startServer({
+      store,
+      log: (l) => {
+        lines.push(l);
+        if (l.includes("shutdown flushed")) events.push("shutdown logged");
+      },
+      saveDebounceMs: 10_000,
+      saveMaxWaitMs: 10_000,
+      shutdownFlushMs: 300,
+    });
+    const settleSaves = server.rooms.settleSaves.bind(server.rooms);
+    server.rooms.settleSaves = async (ms) => {
+      events.push(`settle started, ${store.savesInFlight} in flight`);
+      return settleSaves(ms);
+    };
+    store.close = async () => {
+      events.push("store closed");
+    };
+
+    const a = connect(server.port, "r-inflight");
+    await synced(a);
+    a.doc.getMap("nodes").set("n", 1);
+    const room = server.rooms.get("r-inflight");
+    await waitFor(() => room.doc.getMap("nodes").get("n") === 1);
+
+    await server.close();
+    expect(lines.some((l) => l.includes("flushed 0, missed 1, abandoned 1"))).toBe(true);
+    // The store is closed only after the in-flight save was given up on.
+    expect(events).toEqual([
+      "settle started, 1 in flight",
+      "shutdown logged",
+      "store closed",
+    ]);
+  });
+
+  it("logs abandoned 0 when every save settled", async () => {
+    const lines: string[] = [];
+    const store = new TrackingStore();
+    const server = await startServer({ store, log: (l) => lines.push(l) });
+    await server.close();
+    expect(lines.some((l) => l.includes("flushed 0, missed 0, abandoned 0"))).toBe(true);
   });
 
   it("close({ fast: true }) skips the close grace", async () => {

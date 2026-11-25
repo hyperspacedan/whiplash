@@ -39,6 +39,11 @@ export class RoomSaver {
   private retryTimer: NodeJS.Timeout | undefined;
   private failures = 0;
   private disposed = false;
+  /** Set by halt(): no timer starts a save from then on. */
+  private halted = false;
+  /** Resolves flushes waiting on the pending retry, once it fires or is cleared. */
+  private releaseRetryWaiters: (() => void) | undefined;
+  private retryFired: Promise<void> | undefined;
 
   constructor({ save, debounceMs, maxWaitMs, log }: RoomSaverOptions) {
     this.save = save;
@@ -65,13 +70,39 @@ export class RoomSaver {
     }
   }
 
-  /** Resolves true when nothing is left unsaved; awaits an in-flight save first. */
-  async flush(): Promise<boolean> {
+  /**
+   * Resolves true when nothing is left unsaved; awaits an in-flight save
+   * first. With `respectBackoff`, a pending retry is waited for and its
+   * save awaited, instead of a save starting early.
+   */
+  async flush({ respectBackoff = false }: { respectBackoff?: boolean } = {}): Promise<boolean> {
+    if (respectBackoff && this.retryFired) {
+      await this.retryFired;
+      // The retry's save, or one a concurrent flush started meanwhile.
+      if (this.inFlight) await this.inFlight;
+      return !this.dirty;
+    }
     if (this.inFlight) await this.inFlight;
     if (this.changed && this.inFlight === null && !this.disposed) this.start();
     // Either the save just started, or one a concurrent flush started.
     if (this.inFlight) await this.inFlight;
     return !this.dirty;
+  }
+
+  /** Resolves once no save is in flight. */
+  async settled(): Promise<void> {
+    while (this.inFlight) await this.inFlight;
+  }
+
+  /** Whether a save is in flight. */
+  get saving(): boolean {
+    return this.inFlight !== null;
+  }
+
+  /** Stops every timer for good: from now on only flush() saves. */
+  halt(): void {
+    this.halted = true;
+    this.clearTimers();
   }
 
   dispose(): void {
@@ -80,6 +111,7 @@ export class RoomSaver {
   }
 
   private scheduleDebounce(): void {
+    if (this.halted) return;
     clearTimeout(this.debounceTimer);
     const due = Math.min(
       this.lastChangeAt + this.debounceMs,
@@ -124,9 +156,12 @@ export class RoomSaver {
     } finally {
       this.inFlight = null;
     }
-    if (this.disposed) return;
+    if (this.disposed || this.halted) return;
     if (failed) {
       this.retryTimer = setTimeout(() => this.start(), this.retryDelay());
+      this.retryFired = new Promise((resolve) => {
+        this.releaseRetryWaiters = resolve;
+      });
     } else if (this.changed) {
       this.scheduleDebounce();
     }
@@ -144,5 +179,10 @@ export class RoomSaver {
     clearTimeout(this.retryTimer);
     this.debounceTimer = undefined;
     this.retryTimer = undefined;
+    // start() clears the timers before it assigns `inFlight`; waiters resume
+    // later, as microtasks, and so see the save it started.
+    this.releaseRetryWaiters?.();
+    this.releaseRetryWaiters = undefined;
+    this.retryFired = undefined;
   }
 }

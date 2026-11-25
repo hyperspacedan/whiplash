@@ -17,6 +17,19 @@ describe("redactSecrets", () => {
     expect(out).not.toContain("s3cretpw");
   });
 
+  it("redacts the user and password of a key=value DSN", () => {
+    const out = redactSecrets("password=hunter2 host=x", [
+      "host=x user=bob password=hunter2",
+    ]);
+    expect(out).not.toContain("hunter2");
+    expect(out).not.toContain("bob");
+    const quoted = redactSecrets("auth failed for bob (hunter 2)", [
+      "host=x user='bob' password='hunter 2'",
+    ]);
+    expect(quoted).not.toContain("hunter 2");
+    expect(quoted).not.toContain("bob");
+  });
+
   it("ignores undefined and empty secrets", () => {
     expect(redactSecrets("nothing here", [undefined, ""])).toBe("nothing here");
   });

@@ -9,6 +9,7 @@ import { drizzle as drizzlePg } from "drizzle-orm/node-postgres";
 import { migrate as migratePg } from "drizzle-orm/node-postgres/migrator";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import pg from "pg";
+import { describeDbError } from "./dbError.js";
 import { acquireDirLock, DirLockedError } from "./lock.js";
 import { redactError, redactSecrets } from "./redact.js";
 import { boards } from "./schema.js";
@@ -89,9 +90,19 @@ export class DrizzleStore implements BoardStore {
   }
 }
 
-async function openPostgres(url: string): Promise<DrizzleStore> {
+/** The pool's idle-client errors are logged at most this often. */
+const POOL_ERROR_LOG_INTERVAL_MS = 60_000;
+/** Longest error reason written to the log. */
+const MAX_REASON_LENGTH = 200;
+
+async function openPostgres(
+  url: string,
+  log: (line: string) => void,
+): Promise<DrizzleStore> {
   const pool = new pg.Pool({
     connectionString: url,
+    // Neon allows few direct connections.
+    max: 5,
     connectionTimeoutMillis: 5000,
     // Server-side: Postgres cancels a statement running longer than this.
     statement_timeout: 10_000,
@@ -99,8 +110,18 @@ async function openPostgres(url: string): Promise<DrizzleStore> {
     // hanging save(), load() and pool.end() forever.
     query_timeout: 15_000,
   });
-  // An idle-client error must not crash the process.
-  pool.on("error", () => {});
+  // An idle-client error (e.g. Neon suspending an idle compute) must not
+  // crash the process; it is expected, so it is logged at most once a minute.
+  let lastLoggedAt = -Infinity;
+  pool.on("error", (err) => {
+    const now = Date.now();
+    if (now - lastLoggedAt < POOL_ERROR_LOG_INTERVAL_MS) return;
+    lastLoggedAt = now;
+    const reason = redactSecrets(describeDbError(err), [url]);
+    log(
+      `ws-server: postgres idle client error: ${reason.replace(/\s+/g, " ").slice(0, MAX_REASON_LENGTH)}`,
+    );
+  });
   try {
     const db = drizzlePg({ client: pool });
     await migratePg(db, { migrationsFolder: MIGRATIONS_FOLDER });
@@ -135,21 +156,26 @@ async function openPglite(dir: string): Promise<DrizzleStore> {
   }
 }
 
-/** Never throws: any failure becomes `{ ok: false, reason }` with secrets redacted. */
-export async function openStore(env: {
-  DATABASE_URL?: string;
-  WHIPLASH_DATA_DIR?: string;
-}): Promise<OpenStoreResult> {
+/**
+ * Never throws: any failure becomes `{ ok: false, reason }` with secrets
+ * redacted. `log` receives the Postgres pool's (redacted) error lines.
+ */
+export async function openStore(
+  env: {
+    DATABASE_URL?: string;
+    WHIPLASH_DATA_DIR?: string;
+  },
+  { log = (line) => console.warn(line) }: { log?: (line: string) => void } = {},
+): Promise<OpenStoreResult> {
   const url = env.DATABASE_URL || undefined; // empty string means unset
   try {
     if (url) {
-      return { ok: true, store: await openPostgres(url), kind: "postgres" };
+      return { ok: true, store: await openPostgres(url, log), kind: "postgres" };
     }
     const store = await openPglite(resolveDataDir(env.WHIPLASH_DATA_DIR));
     return { ok: true, store, kind: "pglite" };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    const reason = redactSecrets(message, [url]);
+    const reason = redactSecrets(describeDbError(err), [url]);
     if (err instanceof DirLockedError) return { ok: false, reason, code: "locked" };
     return { ok: false, reason };
   }
@@ -174,10 +200,18 @@ export class MemoryStore implements BoardStore {
     return this.rows.get(roomId) ?? null;
   }
 
+  /** Saves started and not yet settled. */
+  savesInFlight = 0;
+
   async save(roomId: string, state: Uint8Array): Promise<void> {
-    if (this.saveDelayMs) await sleep(this.saveDelayMs);
-    if (this.failSave) throw this.failSave;
-    this.rows.set(roomId, state.slice());
+    this.savesInFlight++;
+    try {
+      if (this.saveDelayMs) await sleep(this.saveDelayMs);
+      if (this.failSave) throw this.failSave;
+      this.rows.set(roomId, state.slice());
+    } finally {
+      this.savesInFlight--;
+    }
   }
 
   async close(): Promise<void> {}

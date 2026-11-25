@@ -134,10 +134,20 @@ describe("openStore", () => {
       spy.mockRestore();
     }
     expect(options).toMatchObject({
+      max: 5,
       connectionTimeoutMillis: 5000,
       query_timeout: 15_000,
       statement_timeout: 10_000,
     });
+  });
+
+  it("reports the underlying cause, not just the wrapper message", async () => {
+    const r = await openStore({ DATABASE_URL: "postgres://u:secretpw@127.0.0.1:1/x" });
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.reason).toContain("ECONNREFUSED");
+      expect(r.reason).not.toContain("secretpw");
+    }
   });
 
   it("treats an empty DATABASE_URL as unset (pglite)", async () => {
@@ -221,5 +231,50 @@ describe("DrizzleStore error redaction", () => {
       .catch((e: unknown) => e);
     expect((err as Error).message).toContain("refused");
     expect((err as Error).message).not.toContain("secretpw");
+  });
+});
+
+describe("postgres pool 'error' handler", () => {
+  // Against the real database when DATABASE_URL is set, so the store is
+  // shown to keep saving; otherwise against a pool that never connects.
+  const url = pgUrl ?? "postgres://u:secretpw@127.0.0.1:1/x";
+  const password = new URL(url).password;
+
+  it("logs one redacted line per minute and leaves the store working", async () => {
+    const RealPool = pg.Pool;
+    const pools: pg.Pool[] = [];
+    const spy = vi.spyOn(pg, "Pool").mockImplementation(function (config) {
+      const pool = new RealPool(config);
+      pools.push(pool);
+      return pool;
+    });
+    const lines: string[] = [];
+    let opened: Awaited<ReturnType<typeof openStore>>;
+    try {
+      opened = await openStore({ DATABASE_URL: url }, { log: (l) => lines.push(l) });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(opened.ok).toBe(Boolean(pgUrl));
+    expect(pools).toHaveLength(1);
+    const pool = pools[0];
+    lines.length = 0;
+
+    pool.emit("error", new Error(`terminating connection to ${url}`), {} as pg.PoolClient);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("terminating connection");
+    expect(lines[0]).not.toContain(password);
+    expect(lines[0]).not.toContain(url);
+    expect(lines[0]).not.toContain("postgres://");
+
+    pool.emit("error", new Error("again"), {} as pg.PoolClient);
+    expect(lines).toHaveLength(1);
+
+    if (opened.ok) {
+      const id = `room-${Math.random().toString(36).slice(2)}`;
+      await opened.store.save(id, new Uint8Array([4, 2]));
+      expect(await opened.store.load(id)).toEqual(new Uint8Array([4, 2]));
+      await opened.store.close();
+    }
   });
 });

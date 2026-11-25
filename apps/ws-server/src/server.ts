@@ -85,10 +85,10 @@ export interface WsServer {
   rooms: RoomRegistry;
   httpServer: http.Server;
   /**
-   * Stops accepting, drains connections, flushes dirty rooms, then closes
-   * the store. `fast` skips the rest of the close grace (sockets are
-   * terminated); the flush still runs to its deadline. Repeated calls share
-   * one shutdown.
+   * Stops accepting, drains connections, flushes dirty rooms, waits out
+   * (or abandons) saves still in flight, then closes the store. `fast`
+   * skips the rest of the close grace (sockets are terminated); the flush
+   * still runs to its deadline. Repeated calls share one shutdown.
    */
   close(options?: { fast?: boolean }): Promise<void>;
 }
@@ -478,6 +478,8 @@ export async function createWsServer({
 
   async function shutdown(): Promise<void> {
     clearInterval(heartbeat);
+    // From here on flushAll is the only writer: no debounce or retry fires.
+    rooms.haltSaves();
     // Stop accepting TCP connections first; the callback fires once every
     // remaining connection has ended.
     const httpClosed = new Promise<void>((resolve) =>
@@ -491,8 +493,16 @@ export async function createWsServer({
     await new Promise<void>((resolve) => wss.close(() => resolve()));
     server.closeAllConnections();
     await httpClosed;
+    const flushStarted = Date.now();
     const { flushed, missed } = await rooms.flushAll(shutdownFlushMs);
-    log(`ws-server: shutdown flushed ${flushed}, missed ${missed}`);
+    // A save still in flight is awaited up to the same deadline, then
+    // abandoned, so the store is closed only once nothing awaits it.
+    const { abandoned } = await rooms.settleSaves(
+      Math.max(0, shutdownFlushMs - (Date.now() - flushStarted)),
+    );
+    log(
+      `ws-server: shutdown flushed ${flushed}, missed ${missed}, abandoned ${abandoned}`,
+    );
     rooms.destroy();
     await closeStore();
   }
