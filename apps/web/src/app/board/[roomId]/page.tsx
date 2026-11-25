@@ -12,7 +12,17 @@ let warnedInvalidWsUrl = false;
 function warnInvalidWsUrl(raw: string) {
   if (warnedInvalidWsUrl) return;
   warnedInvalidWsUrl = true;
-  console.warn(`WS_URL ${JSON.stringify(raw)} is not a ws:// or wss:// URL; using ${DEFAULT_WS_URL}.`);
+  // `raw` arrives with any credentials already masked by resolveWsUrl.
+  console.warn(
+    `WS_URL ${JSON.stringify(raw)} is not a bare ws:// or wss:// origin (no credentials, path, query or fragment); using ${DEFAULT_WS_URL}.`,
+  );
+}
+
+let warnedUnsetWsUrl = false;
+function warnUnsetWsUrl() {
+  if (warnedUnsetWsUrl) return;
+  warnedUnsetWsUrl = true;
+  console.warn(`WS_URL is unset in production; clients will try ${DEFAULT_WS_URL}.`);
 }
 
 export default async function BoardPage({ params }: PageProps<"/board/[roomId]">) {
@@ -20,12 +30,19 @@ export default async function BoardPage({ params }: PageProps<"/board/[roomId]">
   if (!isValidRoomId(roomId)) notFound();
   // Request-time render, so WS_URL is read from the server's runtime env (never inlined at build).
   await connection();
+  if (process.env.NODE_ENV === "production" && !process.env.WS_URL?.trim()) warnUnsetWsUrl();
   const wsUrl = resolveWsUrl(process.env.WS_URL, warnInvalidWsUrl);
+  const wsServerSleeps = process.env.WS_SERVER_SLEEPS === "true";
   // Only the provider name and model reach the client, never a key.
   const criticServerDefault = getServerDefault(process.env);
   return (
     <Suspense fallback={<EditorSkeleton />}>
-      <BoardClient roomId={roomId} wsUrl={wsUrl} criticServerDefault={criticServerDefault} />
+      <BoardClient
+        roomId={roomId}
+        wsUrl={wsUrl}
+        wsServerSleeps={wsServerSleeps}
+        criticServerDefault={criticServerDefault}
+      />
     </Suspense>
   );
 }

@@ -6,6 +6,7 @@ import {
   SAVE_RETRY_MAX_MS,
   SAVE_RETRY_MIN_MS,
   SHUTDOWN_FLUSH_MS,
+  SHUTDOWN_SETTLE_MS,
 } from "./saver.js";
 
 /** A save whose calls each wait until the test resolves or rejects them. */
@@ -47,6 +48,7 @@ describe("saver constants", () => {
     expect(SAVE_RETRY_MIN_MS).toBe(2_000);
     expect(SAVE_RETRY_MAX_MS).toBe(60_000);
     expect(SHUTDOWN_FLUSH_MS).toBe(10_000);
+    expect(SHUTDOWN_SETTLE_MS).toBe(2_000);
   });
 });
 
@@ -258,5 +260,98 @@ describe("RoomSaver", () => {
     expect(save).toHaveBeenCalledTimes(1);
     debounced.markDirty();
     expect(vi.getTimerCount()).toBe(0);
+  });
+  it("flush({ respectBackoff: true }) waits for a pending retry instead of saving", async () => {
+    const save = vi.fn(async () => {
+      throw new Error("db down");
+    });
+    const saver = makeSaver(save);
+    saver.markDirty();
+    await expect(saver.flush()).resolves.toBe(false); // retry due in 2 s
+    expect(save).toHaveBeenCalledTimes(1);
+
+    let result: boolean | undefined;
+    void saver.flush({ respectBackoff: true }).then((r) => (result = r));
+    await vi.advanceTimersByTimeAsync(SAVE_RETRY_MIN_MS - 1);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(result).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    // The retry's own save; the flush resolves with its outcome.
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(result).toBe(false);
+  });
+
+  it("flush({ respectBackoff: true }) resolves true when the retry succeeds", async () => {
+    let fail = true;
+    const save = vi.fn(async () => {
+      if (fail) throw new Error("db down");
+    });
+    const saver = makeSaver(save);
+    saver.markDirty();
+    await saver.flush();
+    fail = false;
+    const flushing = saver.flush({ respectBackoff: true });
+    await vi.advanceTimersByTimeAsync(SAVE_RETRY_MIN_MS);
+    await expect(flushing).resolves.toBe(true);
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
+  it("flush() without respectBackoff still saves at once during backoff", async () => {
+    const save = vi.fn(async () => {
+      throw new Error("db down");
+    });
+    const saver = makeSaver(save);
+    saver.markDirty();
+    await saver.flush();
+    expect(save).toHaveBeenCalledTimes(1);
+    await saver.flush();
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
+  it("after halt(), a failed save schedules no retry and markDirty() no debounce", async () => {
+    const save = vi.fn(async () => {
+      throw new Error("db down");
+    });
+    const saver = makeSaver(save);
+    saver.markDirty();
+    saver.halt();
+    expect(vi.getTimerCount()).toBe(0);
+    saver.markDirty();
+    expect(vi.getTimerCount()).toBe(0);
+    // flush() still saves.
+    await expect(saver.flush()).resolves.toBe(false);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(SAVE_RETRY_MAX_MS * 2);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(saver.dirty).toBe(true);
+  });
+
+  it("halt() releases a flush waiting on the retry it cancels", async () => {
+    const save = vi.fn(async () => {
+      throw new Error("db down");
+    });
+    const saver = makeSaver(save);
+    saver.markDirty();
+    await saver.flush();
+    const flushing = saver.flush({ respectBackoff: true });
+    saver.halt();
+    await expect(flushing).resolves.toBe(false);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it("settled() resolves once no save is in flight", async () => {
+    const { save, calls } = controlledSave();
+    const saver = makeSaver(save);
+    await saver.settled(); // nothing in flight
+    saver.markDirty();
+    void saver.flush();
+    let done = false;
+    void saver.settled().then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).toBe(false);
+    calls[0].resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).toBe(true);
   });
 });

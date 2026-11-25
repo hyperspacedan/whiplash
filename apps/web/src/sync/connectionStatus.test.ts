@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextStatus, type ConnectionStatus, type ProviderStatusEvent } from "./connectionStatus";
+import { nextStatus, WAKE_FALLBACK_MS, wakingStatus, type ConnectionStatus, type ProviderStatusEvent } from "./connectionStatus";
 
 const run = (start: ConnectionStatus, events: ProviderStatusEvent[]) => {
   const out: ConnectionStatus[] = [];
@@ -56,5 +56,33 @@ describe("nextStatus", () => {
 
   it("stays offline after a permanent close", () => {
     expect(run("connected", ["disconnected", "closed", "connecting"])).toEqual(["offline", "offline", "offline"]);
+  });
+});
+
+describe("wakingStatus", () => {
+  const before = { sleeps: true, opened: false, expired: false };
+
+  it("waits 90 s for a sleeping server", () => {
+    expect(WAKE_FALLBACK_MS).toBe(90_000);
+  });
+
+  it.each<ConnectionStatus>(["offline", "connecting"])("reads %s as waking before the first connection", (s) => {
+    expect(wakingStatus(s, before)).toBe("waking");
+  });
+
+  it("shows connected as connected", () => {
+    expect(wakingStatus("connected", before)).toBe("connected");
+  });
+
+  it.each<ConnectionStatus>(["offline", "connecting"])("never reads %s as waking once a connection opened", (s) => {
+    expect(wakingStatus(s, { ...before, opened: true })).toBe(s);
+  });
+
+  it("falls back to the plain status once the wake window has run out", () => {
+    expect(wakingStatus("offline", { ...before, expired: true })).toBe("offline");
+  });
+
+  it.each<ConnectionStatus>(["offline", "connecting", "connected"])("leaves %s unchanged without sleeps", (s) => {
+    expect(wakingStatus(s, { ...before, sleeps: false })).toBe(s);
   });
 });

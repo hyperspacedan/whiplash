@@ -30,7 +30,7 @@ the same URL sees edits and cursors live. Boards are saved to an embedded PGlite
 PGlite is the default. To use Postgres instead, start the bundled one and point the server at it:
 
 ```sh
-docker compose up -d
+docker compose up -d postgres
 DATABASE_URL=postgres://whiplash:whiplash@localhost:5432/whiplash npm run dev
 ```
 
@@ -46,6 +46,8 @@ The server creates its table on start. Unset `DATABASE_URL` to go back to PGlite
 | `npm run lint` | ESLint in both apps |
 | `npm test` | Unit tests (Vitest) in both apps |
 | `npm run e2e` | Playwright tests against the production build (run `npm run build` first) |
+| `npm run e2e:deploy -w apps/web` | The deploy-stack suite: the ws-server Docker image with Postgres (needs Docker), or a real deployment |
+| `npm run db:migrate -w apps/ws-server` | Run the migrations against `DATABASE_URL` by hand (after `npm run build`) |
 | `npm run db:generate -w apps/ws-server` | Generate a Drizzle migration after a schema change |
 
 ## Environment variables
@@ -55,7 +57,12 @@ Copy `.env.example` as a reference. Every variable is optional.
 | Variable | Read by | Meaning |
 |---|---|---|
 | `WS_URL` | web | The sync server the browser connects to (`ws://` or `wss://`). Default `ws://localhost:1234`. Read at request time, so one build works against any server. An invalid value falls back to the default. |
-| `WS_PORT` | ws-server | Port the sync server listens on. Default `1234`. |
+| `WS_SERVER_SLEEPS` | web | `true` when the sync server sleeps when idle (Render's free plan): the board says it is waking the server instead of Offline, and the landing page pre-warms it. |
+| `WS_PORT` | ws-server | Port the sync server listens on. Wins over `PORT`; default `1234`. |
+| `PORT` | ws-server | Used when `WS_PORT` is unset. Render sets it. |
+| `ALLOWED_ORIGINS` | ws-server | Comma-separated origins allowed to connect (exact matches, e.g. `https://<your-project>.vercel.app`). Others are closed with code 4403. Unset allows all: set it in production. |
+| `TRUSTED_IP_HEADER` | both | Header carrying the real client IP for rate limits. Beats platform detection (`true-client-ip` on Render, `x-real-ip` on Vercel). Only name a header your proxy overwrites. |
+| `WS_MAX_*`, `WS_MSG_*`, `WS_BYTE_*` | ws-server | Connection, room, rate and buffer limits. Defaults and names are in `.env.example`. |
 | `DATABASE_URL` | ws-server | Postgres connection string. Empty or unset means embedded PGlite. |
 | `WHIPLASH_DATA_DIR` | ws-server | PGlite data directory. Leave unset for the default (`apps/ws-server/.data/pglite`); to move it, set an absolute path, because a relative one resolves against the cwd (`apps/ws-server` under npm). |
 | `ANTHROPIC_API_KEY` | web | Key for the server's default Anthropic critic. |
@@ -143,8 +150,87 @@ The e2e suite uses the mock critic and a throwaway PGlite directory, so it needs
 touches your dev data. It uses web ports 3100 and 3101 and sync ports 1334 and 1335. It needs a
 Chromium browser for Playwright; if you have none, install one with `npx playwright install chromium`.
 
+`npm run e2e:deploy -w apps/web` (after `npm run build`, with Docker running) builds the ws-server
+image and starts it with Postgres (`docker compose --profile deploy`, its own project, Postgres on
+host port 55432), serves the web app on 3102 against it, checks two-peer sync, persistence across a
+reload, `/health` and that a socket from another origin is closed with 4403, then removes the
+stack. CI runs it as its own job.
+
 To run the store tests against Postgres as well, set `DATABASE_URL` for `npm test`. CI does this
 with a `postgres:17` service (see `.github/workflows/ci.yml`).
+
+## Deploy your own
+
+Everything runs on free plans: the web app on **Vercel** (Hobby), the sync server on a **Render**
+free web service (Docker), and Postgres on **Neon** (free). No AI key is needed: the hosted critic
+uses the rules engine, and visitors can bring their own key. Do the steps in this order, because
+each one needs a URL from the one before.
+
+1. **Neon.** Create a project, then copy its **direct** connection string (not the pooled one,
+   whose host contains `-pooler`). It must include `sslmode=require` (Neon's strings do by default). The server creates its
+   table on first start; to run the migrations by hand instead, build and run
+   `DATABASE_URL=<url> npm run db:migrate -w apps/ws-server`.
+2. **Render.** Click
+   [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/24f2000058/whiplash)
+   (from a fork, use the same link with your fork's URL after `repo=`). The Blueprint
+   (`render.yaml`) creates one free Docker web service from `apps/ws-server/Dockerfile` and asks for:
+   - `DATABASE_URL`: the Neon URL from step 1.
+   - `ALLOWED_ORIGINS`: your Vercel URL, such as `https://<project>.vercel.app`. You don't have it
+     yet: enter a placeholder and change it after step 3.
+
+   Note the service URL, `https://<service>.onrender.com`, and check that
+   `https://<service>.onrender.com/health` answers `{"ok":true,"persistence":"postgres",...}`.
+3. **Vercel.** Import the repo and set **Root Directory** to `apps/web` (Vercel detects Next.js and
+   installs from the root lockfile; no `vercel.json` is needed). Environment variables:
+
+   | Variable | Value |
+   |---|---|
+   | `WS_URL` | `wss://<service>.onrender.com` (no path) |
+   | `WS_SERVER_SLEEPS` | `true` |
+   | `CRITIC_DEFAULT_PROVIDER` | `rules` |
+
+   Deploy, then put the Vercel URL into Render's `ALLOWED_ORIGINS`. To also accept a custom
+   domain, list both, comma-separated. Preview deployments get other URLs and are refused unless
+   you list them too.
+4. **Smoke test.** From a clone, run the deploy-stack suite against the real URLs:
+
+   ```sh
+   E2E_BASE_URL=https://<project>.vercel.app E2E_WS_URL=wss://<service>.onrender.com \
+     npm run e2e:deploy -w apps/web
+   ```
+
+   It starts nothing locally. It wakes the server, checks `/health`, syncs a board between two
+   pages and reloads them, and checks that a socket from another origin is refused.
+
+The free Render service sleeps after 15 minutes without traffic and takes about a minute to wake.
+The board says "Waking the server — this can take up to a minute" meanwhile and stays editable;
+edits sync once it is up. The landing page starts waking it as soon as someone opens it.
+
+### Keeping it awake (optional)
+
+Render has no setting for this. An external pinger (a cron job or uptime monitor) that requests
+`https://<service>.onrender.com/health` every 10 minutes keeps it awake, but:
+
+- One always-on service uses the whole free allowance of 750 instance hours per workspace per
+  month, so nothing else in that workspace can run for the rest of the month.
+- Render may suspend services with unusual traffic patterns.
+- `/health` never touches the database, so pings don't keep Neon awake, but each real visit after
+  5 idle minutes still waits a moment for Neon to resume.
+- Forks inherit none of it: each deployment needs its own pinger.
+
+Letting it sleep is the default this project is built for.
+
+### Using a local model (Ollama) on the hosted site
+
+A localhost provider (such as Ollama) is called straight from the visitor's browser. The prompt and
+the model's answer never reach the Vercel or Render servers. For it to work on the hosted site:
+
+- Start Ollama allowing the site's origin: `OLLAMA_ORIGINS=https://<project>.vercel.app ollama serve`
+  (or `OLLAMA_ORIGINS=*` to allow any site).
+- In the critic settings, pick the OpenAI-compatible provider and the **Ollama** preset (base URL
+  `http://localhost:11434/v1`), then set your model name. No key is needed.
+- Chrome may ask for permission to access devices on your local network: allow it.
+- Use Chrome or Firefox. Safari may block an https page from calling `http://localhost`.
 
 ## More
 

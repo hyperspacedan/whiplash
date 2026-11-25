@@ -6,6 +6,9 @@ import { NAME_MAX } from "../../presence/identity";
 import { usePresence } from "../../presence/usePresence";
 import { isolateKey } from "../custom/isolateKey";
 
+/** Peer avatars shown before the rest collapse into a "+N" chip. */
+export const MAX_AVATARS = 5;
+
 /** Up to two initials: the first letter of the first two words. */
 export function initials(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean);
@@ -94,9 +97,21 @@ export function PresenceStack() {
     <div data-testid="presence" className="flex items-center gap-2">
       {peers.length > 0 && (
         <div role="group" aria-label="Also here" className="flex items-center -space-x-1.5">
-          {peers.map((p) => (
+          {peers.slice(0, MAX_AVATARS).map((p) => (
             <PeerAvatar key={p.clientId} peer={p} />
           ))}
+          {peers.length > MAX_AVATARS && (
+            <span
+              data-testid="presence-overflow"
+              title={peers
+                .slice(MAX_AVATARS)
+                .map((p) => p.name)
+                .join(", ")}
+              className="inline-flex size-7 flex-none select-none items-center justify-center rounded-full bg-surface-2 text-[11px] font-semibold text-foreground ring-2 ring-surface"
+            >
+              +{peers.length - MAX_AVATARS}
+            </span>
+          )}
         </div>
       )}
       {editing && <NameInput initial={self.name} onCommit={commit} onEscape={escape} onCancel={cancel} />}

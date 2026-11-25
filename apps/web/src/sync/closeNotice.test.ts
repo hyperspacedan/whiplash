@@ -8,6 +8,15 @@ describe("closeNotice", () => {
     );
   });
 
+  it.each([
+    [4403, "This site isn't allowed to connect to the collaboration server."],
+    [4429, "You're sending changes too fast; reconnecting shortly."],
+    [4503, "The server is busy. Trying again…"],
+    [4430, "Too many open connections from your network. Close some tabs and reload."],
+  ])("explains close %i", (code, text) => {
+    expect(closeNotice(code)).toBe(text);
+  });
+
   it("says nothing for other codes", () => {
     expect(closeNotice(4400)).toBeNull();
     expect(closeNotice(1013)).toBeNull();

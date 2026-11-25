@@ -1,11 +1,17 @@
 # Optional: a local Postgres for the ws-server. Without it the server uses an embedded PGlite.
-# Run `docker compose up -d`, then start the server with
+# Run `docker compose up -d postgres`, then start the server with
 # DATABASE_URL=postgres://whiplash:whiplash@localhost:5432/whiplash
+#
+# Profile `deploy`: the ws-server Docker image (as Render runs it) against this Postgres, on
+# http://localhost:1336, accepting sockets only from the web app on http://localhost:3102:
+#   docker compose --profile deploy up --build postgres ws-server
+# `npm run e2e:deploy -w apps/web` starts and stops this stack itself (its own project name).
 services:
   postgres:
     image: postgres:17
     ports:
-      - "5432:5432"
+      # POSTGRES_PORT moves the host port (the deploy e2e uses its own, beside a dev Postgres).
+      - "${POSTGRES_PORT:-5432}:5432"
     environment:
       POSTGRES_USER: whiplash
       POSTGRES_PASSWORD: whiplash
@@ -17,6 +23,24 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  ws-server:
+    profiles: [deploy]
+    build:
+      context: .
+      dockerfile: apps/ws-server/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "1336:10000"
+    environment:
+      # Render sets PORT (default 10000); the server listens on WS_PORT, else PORT.
+      PORT: "10000"
+      DATABASE_URL: postgres://whiplash:whiplash@postgres:5432/whiplash
+      ALLOWED_ORIGINS: http://localhost:3102
+    # Above the server's worst-case shutdown (10 s flush + 2 s settle + 1 s close grace).
+    stop_grace_period: 15s
 
 volumes:
   whiplash-pgdata:

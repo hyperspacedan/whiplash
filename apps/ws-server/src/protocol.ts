@@ -53,12 +53,21 @@ export function encodeAwareness(
   return encoding.toUint8Array(encoder);
 }
 
+/** Checks registered with onSend, run after each message sent to a connection. */
+const sendChecks = new WeakMap<WebSocket, () => void>();
+
+/** Runs `check` after every message send() writes to `conn`. */
+export function onSend(conn: WebSocket, check: () => void): void {
+  sendChecks.set(conn, check);
+}
+
 /** Sends if the socket is open; a failed send terminates the connection. */
 export function send(conn: WebSocket, message: Uint8Array): void {
   if (conn.readyState !== WebSocket.OPEN) return;
   conn.send(message, (err) => {
     if (err) conn.terminate();
   });
+  sendChecks.get(conn)?.();
 }
 
 function rethrow(error: Error): never {
@@ -66,13 +75,51 @@ function rethrow(error: Error): never {
 }
 
 /**
+ * Throws if applying `update` would leave `conn` controlling more than `max`
+ * client ids. Mirrors how the room records them: an id counts once a
+ * non-null state for it would apply (a newer clock, whether the id is new,
+ * re-added after removal, or updated), and stops counting once removed.
+ * Echoes of other clients' states carry an equal or older clock, so they
+ * never apply and are not counted.
+ */
+function checkAwarenessIds(
+  room: Room,
+  conn: WebSocket,
+  update: Uint8Array,
+  max: number,
+): void {
+  const controlled = new Set(room.conns.get(conn));
+  const clocks = new Map<number, number>();
+  const decoder = decoding.createDecoder(update);
+  const count = decoding.readVarUint(decoder);
+  for (let i = 0; i < count; i++) {
+    const id = decoding.readVarUint(decoder);
+    const clock = decoding.readVarUint(decoder);
+    const state: unknown = JSON.parse(decoding.readVarString(decoder));
+    const current = clocks.get(id) ?? room.awareness.meta.get(id)?.clock ?? 0;
+    if (state === null) {
+      if (current <= clock) controlled.delete(id);
+    } else if (current < clock) {
+      controlled.add(id);
+    }
+    clocks.set(id, Math.max(current, clock));
+  }
+  if (controlled.size > max) {
+    throw new Error(`More than ${max} awareness client ids`);
+  }
+}
+
+/**
  * Applies one client message to the room. Throws on anything malformed or
- * unknown; the caller closes that connection.
+ * unknown, or on an awareness update that would leave the connection
+ * controlling more than `maxAwarenessIds` client ids; the caller closes that
+ * connection.
  */
 export function handleMessage(
   room: Room,
   conn: WebSocket,
   data: Uint8Array,
+  maxAwarenessIds = Infinity,
 ): void {
   const decoder = decoding.createDecoder(data);
   const type = decoding.readVarUint(decoder);
@@ -95,14 +142,13 @@ export function handleMessage(
       }
       return;
     }
-    case messageAwareness:
+    case messageAwareness: {
+      const update = decoding.readVarUint8Array(decoder);
+      checkAwarenessIds(room, conn, update, maxAwarenessIds);
       // `conn` as origin lets the room record the client ids it controls.
-      applyAwarenessUpdate(
-        room.awareness,
-        decoding.readVarUint8Array(decoder),
-        conn,
-      );
+      applyAwarenessUpdate(room.awareness, update, conn);
       return;
+    }
     default:
       throw new Error(`Unknown message type ${type}`);
   }

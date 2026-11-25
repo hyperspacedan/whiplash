@@ -3,6 +3,7 @@ import { gatewayToDb } from "../../../domain/critique/testing";
 import { runRules } from "../../../domain/critique/rules";
 import { CRITIC_ERROR_MESSAGES, CriticError } from "../../../critic/errors";
 import type { CriticClient } from "../../../critic/types";
+import { clientIp } from "../../../critic/routeSupport.server";
 
 const LEAK = "sk-test-LEAKCHECK-123";
 
@@ -55,13 +56,15 @@ function freshIp(): string {
 
 function req(
   body: unknown,
-  opts: { key?: string; ip?: string; raw?: string; url?: string; contentType?: string | null } = {},
+  opts: { key?: string; ip?: string; origin?: string; headers?: Record<string, string>; raw?: string; url?: string; contentType?: string | null } = {},
 ): Request {
   const headers: Record<string, string> = {};
   const contentType = opts.contentType === undefined ? "application/json" : opts.contentType;
   if (contentType !== null) headers["content-type"] = contentType;
   if (opts.key !== undefined) headers["x-critic-key"] = opts.key;
-  if (opts.ip !== undefined) headers["x-forwarded-for"] = `${opts.ip}, 10.0.0.1`;
+  if (opts.ip !== undefined) headers["x-test-ip"] = opts.ip;
+  if (opts.origin !== undefined) headers.origin = opts.origin;
+  Object.assign(headers, opts.headers);
   return new Request(opts.url ?? "http://x/api/critique", {
     method: "POST",
     headers,
@@ -75,6 +78,7 @@ let spies: MockInstance[] = [];
 
 beforeEach(() => {
   for (const k of ENV_KEYS) vi.stubEnv(k, "");
+  vi.stubEnv("TRUSTED_IP_HEADER", "x-test-ip");
   anthropic.complete = async () => ({ issues: [] });
   anthropic.ping = async () => {};
   anthropic.calls = [];
@@ -433,5 +437,85 @@ describe("POST /api/critique/test", () => {
     );
     expect(res.status).toBe(400);
     expect((await res.json()).error.code).toBe("blocked_url");
+  });
+});
+
+describe("origin check", () => {
+  const body = () => ({ topology, settings: { provider: "server" } });
+  const routes = [
+    [POST, "http://x/api/critique"],
+    [testRoute.POST, "http://x/api/critique/test"],
+  ] as const;
+
+  it("403 bad_request for a foreign Origin on both routes, never reading the body", async () => {
+    vi.stubEnv("CRITIC_PROVIDER", "mock");
+    for (const [post, url] of routes) {
+      let cancelled = false;
+      const stream = new ReadableStream<Uint8Array>({
+        cancel() {
+          cancelled = true;
+        },
+      });
+      const r = new Request(url, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "https://evil.test" },
+        body: stream,
+        duplex: "half",
+      } as RequestInit);
+      const res = await post(r);
+      expect(res.status, url).toBe(403);
+      expect((await res.json()).error).toEqual({ code: "bad_request", message: CRITIC_ERROR_MESSAGES.bad_request });
+      expect(cancelled, url).toBe(true); // cancelled unread, not consumed
+    }
+  });
+
+  it("passes a same-origin request (direct and behind forwarded headers) and no Origin", async () => {
+    vi.stubEnv("CRITIC_PROVIDER", "mock");
+    for (const [post, url] of routes) {
+      expect((await post(req(body(), { url, origin: "http://x" }))).status, url).toBe(200);
+      expect((await post(req(body(), { url }))).status, url).toBe(200);
+      const fwd = { "x-forwarded-proto": "https", "x-forwarded-host": "app.example" };
+      expect((await post(req(body(), { url, origin: "https://app.example", headers: fwd }))).status, url).toBe(200);
+      expect((await post(req(body(), { url, origin: "http://x", headers: fwd }))).status, url).toBe(403);
+    }
+  });
+});
+
+describe("clientIp", () => {
+  const r = (h: Record<string, string>) => new Request("http://x/", { headers: h });
+  const both = { "x-real-ip": "1.1.1.1", "x-forwarded-for": "9.9.9.9" };
+
+  it("uses x-real-ip on Vercel and ignores x-forwarded-for", () => {
+    expect(clientIp(r(both), { VERCEL: "1" })).toBe("1.1.1.1");
+  });
+  it("TRUSTED_IP_HEADER beats VERCEL", () => {
+    expect(clientIp(r({ ...both, "x-a": "2.2.2.2" }), { VERCEL: "1", TRUSTED_IP_HEADER: "x-a" })).toBe("2.2.2.2");
+  });
+  it("no env → local, even with x-forwarded-for", () => {
+    expect(clientIp(r(both), {})).toBe("local");
+  });
+});
+
+describe("user-key rate limit", () => {
+  it("allows 60 per IP across both routes, then 429 with retry-after; other IPs are unaffected", async () => {
+    vi.stubEnv("CRITIC_PROVIDER", "mock");
+    const ip = freshIp();
+    const url = "http://x/api/critique/test";
+    for (let i = 0; i < 60; i++) {
+      const res =
+        i % 2 === 0
+          ? await POST(req({ topology, settings: { provider: "anthropic" } }, { ip, key: "sk-user" }))
+          : await testRoute.POST(req({ settings: { provider: "anthropic" } }, { ip, key: "sk-user", url }));
+      expect(res.status, `request ${i + 1}`).toBe(200);
+    }
+    const limited = await POST(req({ topology, settings: { provider: "anthropic" } }, { ip, key: "sk-user" }));
+    expect(limited.status).toBe(429);
+    expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await limited.json()).error.code).toBe("rate_limited");
+    const limitedTest = await testRoute.POST(req({ settings: { provider: "anthropic" } }, { ip, key: "sk-user", url }));
+    expect(limitedTest.status).toBe(429);
+
+    const other = await POST(req({ topology, settings: { provider: "anthropic" } }, { ip: freshIp(), key: "sk-user" }));
+    expect(other.status).toBe(200);
   });
 });

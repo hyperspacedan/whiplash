@@ -161,11 +161,11 @@ function awarenessMessage(name: string): { clientId: number; bytes: Uint8Array }
 }
 
 describe("http", () => {
-  it("answers GET /health with 200 ok and anything else with 404", async () => {
+  it("answers GET /health with 200 JSON and anything else with 404", async () => {
     const { port } = await startServer();
     const health = await fetch(`http://localhost:${port}/health`);
     expect(health.status).toBe(200);
-    expect(await health.text()).toBe("ok");
+    expect(await health.json()).toEqual({ ok: true, persistence: "disabled", rooms: 0 });
     const nope = await fetch(`http://localhost:${port}/nope`);
     expect(nope.status).toBe(404);
     await nope.text();
@@ -301,7 +301,7 @@ describe("robustness", () => {
     expect(closeCodeAfterHandshake(raw.received())).toBe(4400);
     expect(rooms.size).toBe(0);
     const health = await fetch(`http://localhost:${port}/health`);
-    expect(await health.text()).toBe("ok");
+    expect(await health.json()).toEqual({ ok: true, persistence: "disabled", rooms: 0 });
   });
 
   it("logs the room and reason, never the bytes, when it closes a client", async () => {
@@ -345,7 +345,7 @@ describe("robustness", () => {
     expect(await rawClosed).toBe(1009);
 
     const health = await fetch(`http://localhost:${port}/health`);
-    expect(await health.text()).toBe("ok");
+    expect(((await health.json()) as { ok: boolean }).ok).toBe(true);
   });
 });
 
@@ -415,5 +415,90 @@ describe("room lifecycle", () => {
     expect(rooms.size).toBe(1);
     expect(rooms.get("r-rejoin")).toBe(room);
     expect(room.conns.size).toBe(1);
+  });
+});
+
+describe("origin allowlist", () => {
+  it("closes a disallowed or missing Origin with 4403 and accepts an allowed one", async () => {
+    const { port, rooms } = await startServer({
+      allowedOrigins: ["http://ok.test"],
+    });
+    const bad = rawClient(port, "/r-origin", {
+      headers: { Origin: "http://bad.test" },
+    });
+    expect(await closed(bad)).toBe(4403);
+    const none = rawClient(port, "/r-origin");
+    expect(await closed(none)).toBe(4403);
+    expect(rooms.size).toBe(0);
+
+    const good = rawClient(port, "/r-origin-ok", {
+      headers: { Origin: "http://ok.test" },
+    });
+    const first = await new Promise<Buffer>((resolve, reject) => {
+      good.once("message", (d) => resolve(d as Buffer));
+      good.once("error", reject);
+    });
+    expect(first.length).toBeGreaterThan(0);
+    expect(rooms.size).toBe(1);
+  });
+});
+
+describe("a rejected connection that sends a malformed frame", () => {
+  // A masked frame with the reserved opcode 3: ws's receiver emits 'error' on it.
+  const INVALID_FRAME = Buffer.from([0x83, 0x80, 1, 2, 3, 4]);
+
+  it.each([
+    ["a foreign origin (4403)", "/r-bad", { headers: { Origin: "http://bad.test" } }, 4403],
+    ["an invalid room (4400)", "/bad%20room", { headers: { Origin: "http://ok.test" } }, 4400],
+  ] as const)("does not crash the server: %s", async (_label, path, opts, code) => {
+    const { port } = await startServer({ allowedOrigins: ["http://ok.test"] });
+    const bad = rawClient(port, path, opts);
+    bad.on("error", () => {});
+    const badClosed = closed(bad);
+    bad.once("open", () => {
+      (bad as unknown as { _socket: net.Socket })._socket.write(INVALID_FRAME);
+    });
+    expect([code, 1002, 1006]).toContain(await badClosed);
+    // Give the server's receiver time to process the frame.
+    await new Promise((r) => setTimeout(r, 50));
+
+    const health = await fetch(`http://localhost:${port}/health`);
+    expect(health.status).toBe(200);
+    await health.text();
+    const good = rawClient(port, "/r-good", { headers: { Origin: "http://ok.test" } });
+    await new Promise<void>((resolve, reject) => {
+      good.once("message", () => resolve());
+      good.once("error", reject);
+    });
+  });
+});
+
+describe("health during shutdown", () => {
+  it("answers 503 once close() has begun", async () => {
+    const server = await startServer();
+    // A client that never answers the close handshake holds the drain open.
+    const stubborn = new WebSocket(`ws://localhost:${server.port}/r-hold`);
+    sockets.add(stubborn);
+    await new Promise((r) => stubborn.once("open", r));
+    stubborn.pause();
+
+    // A request already begun is not idle, so close() leaves its connection
+    // open (relies on Node's http server closeIdleConnections() semantics).
+    const socket = net.connect(server.port, "127.0.0.1");
+    netSockets.add(socket);
+    await new Promise((r) => socket.once("connect", r));
+    const chunks: Buffer[] = [];
+    socket.on("data", (c: Buffer) => chunks.push(c));
+    const ended = new Promise((r) => socket.once("close", r));
+    socket.write("GET /health HTTP/1.1\r\nHost: x\r\n");
+    await new Promise((r) => setTimeout(r, 50));
+
+    const closing = server.close();
+    socket.write("\r\n");
+    await ended;
+    const response = Buffer.concat(chunks).toString();
+    expect(response.startsWith("HTTP/1.1 503")).toBe(true);
+    expect(response).toContain('{"ok":false,"closing":true}');
+    await closing;
   });
 });

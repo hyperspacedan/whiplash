@@ -17,6 +17,8 @@ const criticEnv = { CRITIC_PROVIDER: "mock", CRITIC_MOCK_DELAY_MS: "400" };
 
 export default defineConfig({
   testDir: "e2e",
+  // The Docker-backed deploy-stack suite has its own config (playwright.deploy.config.ts).
+  testIgnore: "deploy/**",
   // CI uploads the HTML report when a run fails.
   reporter: process.env.CI ? [["github"], ["html", { open: "never" }]] : "list",
   use: { baseURL: "http://localhost:3100" },
@@ -26,7 +28,16 @@ export default defineConfig({
     {
       command: "npm run start -w apps/ws-server",
       cwd: repoRoot,
-      env: { WS_PORT: "1334", WHIPLASH_DATA_DIR: e2eDataDir, DATABASE_URL: "" },
+      env: {
+        WS_PORT: "1334",
+        WHIPLASH_DATA_DIR: e2eDataDir,
+        DATABASE_URL: "",
+        // Every spec connects from localhost; lift the per-IP and room caps.
+        WS_MAX_CONNS_PER_IP: "1000",
+        WS_MAX_ROOMS: "10000",
+        WS_MAX_NEW_ROOMS_PER_IP_PER_MIN: "100000",
+        WS_MAX_ROOMS_PER_IP: "10000",
+      },
       url: "http://localhost:1334/health",
       reuseExistingServer,
     },
@@ -44,6 +55,15 @@ export default defineConfig({
       cwd: repoRoot,
       env: { WS_URL: "ws://localhost:1335", ...criticEnv },
       url: "http://localhost:3101",
+      reuseExistingServer,
+    },
+    {
+      // The waking spec's web app, as deployed with a ws-server that sleeps when idle. Its
+      // ws-server (1337) is started late by the spec itself, so it is down when the page loads.
+      command: "npm run start -w apps/web -- -p 3103",
+      cwd: repoRoot,
+      env: { WS_URL: "ws://localhost:1337", WS_SERVER_SLEEPS: "true", ...criticEnv },
+      url: "http://localhost:3103",
       reuseExistingServer,
     },
   ],

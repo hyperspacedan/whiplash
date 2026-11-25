@@ -12,3 +12,10 @@ export function parsePort(raw: string | undefined): number | null {
   const port = Number(s);
   return port <= 65535 ? port : null;
 }
+
+/** The listen port: `WS_PORT`, else the platform's `PORT`, else the default; null if invalid. */
+export function resolvePort(env: NodeJS.ProcessEnv): number | null {
+  const ws = env.WS_PORT?.trim();
+  if (ws) return parsePort(ws);
+  return parsePort(env.PORT);
+}

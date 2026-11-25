@@ -81,6 +81,8 @@ export class Room {
   private loadGeneration = 0;
   private resolveSettled: ((outcome: LoadOutcome) => void) | null = null;
   private loadTimer: NodeJS.Timeout | undefined;
+  /** Set by haltSaves(), so a saver created later starts halted too. */
+  private savesHalted = false;
 
   constructor(
     id: string,
@@ -119,7 +121,10 @@ export class Room {
       ({ added, updated, removed }: AwarenessChange, origin: unknown) => {
         const controlled = this.conns.get(origin as WebSocket);
         if (controlled) {
-          for (const id of added) controlled.add(id);
+          // `updated` too: an id re-added after removal arrives as an update
+          // (its meta is kept), and must still count and be cleaned up.
+          // Echoes of other clients' states never apply, so never appear here.
+          for (const id of [...added, ...updated]) controlled.add(id);
           for (const id of removed) controlled.delete(id);
         }
         this.broadcast(
@@ -152,9 +157,28 @@ export class Room {
     return this.saver?.dirty ?? false;
   }
 
-  /** Saves now if dirty; resolves true once nothing is left unsaved. */
-  flush(): Promise<boolean> {
-    return this.saver?.flush() ?? Promise.resolve(true);
+  /** Whether a save is in flight. */
+  get saving(): boolean {
+    return this.saver?.saving ?? false;
+  }
+
+  /**
+   * Saves now if dirty (with `respectBackoff`, waits out a pending retry
+   * instead); resolves true once nothing is left unsaved.
+   */
+  flush(opts?: { respectBackoff?: boolean }): Promise<boolean> {
+    return this.saver?.flush(opts) ?? Promise.resolve(true);
+  }
+
+  /** From now on only flush() saves; no debounce or retry timer does. */
+  haltSaves(): void {
+    this.savesHalted = true;
+    this.saver?.halt();
+  }
+
+  /** Resolves once no save is in flight. */
+  savesSettled(): Promise<void> {
+    return this.saver?.settled() ?? Promise.resolve();
   }
 
   /**
@@ -280,12 +304,14 @@ export class Room {
         maxWaitMs: this.saveMaxWaitMs,
         log: (line) => this.log(`ws-server: room ${this.id}: ${line}`),
       });
+      if (this.savesHalted) this.saver.halt();
     }
     resolve(outcome);
   }
 }
 
 export class RoomRegistry {
+  /** Ordered least-recently-used first: a room is moved to the end on each use. */
   private readonly rooms = new Map<string, Room>();
   /**
    * Each room's pending drop. An entry stays while the drop awaits its
@@ -293,18 +319,23 @@ export class RoomRegistry {
    */
   private readonly drops = new Map<Room, { timer?: NodeJS.Timeout }>();
   private readonly idleMs: number;
+  private readonly maxRooms: number;
   private readonly roomOptions: RoomOptions;
+  /** Set by haltSaves(): shutdown's flushAll is the only writer left. */
+  private halted = false;
 
   constructor({
     idleMs = ROOM_IDLE_MS,
+    maxRooms = Infinity,
     store = null,
     loadTimeoutMs = LOAD_TIMEOUT_MS,
     saveDebounceMs = SAVE_DEBOUNCE_MS,
     saveMaxWaitMs = SAVE_MAX_WAIT_MS,
     maxRoomBytes = MAX_ROOM_BYTES,
     log = (line) => console.warn(line),
-  }: { idleMs?: number } & RoomOptions = {}) {
+  }: { idleMs?: number; maxRooms?: number } & RoomOptions = {}) {
     this.idleMs = idleMs;
+    this.maxRooms = maxRooms;
     this.roomOptions = {
       store,
       loadTimeoutMs,
@@ -317,6 +348,50 @@ export class RoomRegistry {
 
   get size(): number {
     return this.rooms.size;
+  }
+
+  has(id: string): boolean {
+    return this.rooms.has(id);
+  }
+
+  /** Whether admit(id) would return a room; changes nothing. */
+  canAdmit(id: string): boolean {
+    if (this.rooms.has(id) || this.rooms.size < this.maxRooms) return true;
+    for (const room of this.rooms.values()) {
+      if (room.conns.size === 0 && !room.dirty) return true;
+    }
+    return false;
+  }
+
+  /**
+   * The room for a new connection: an existing one, or a new one while under
+   * maxRooms. At the cap, evicts the least-recently-used room that has no
+   * connections and nothing unsaved; if the only idle rooms are dirty,
+   * starts a save of the least-recently-used one and returns null.
+   */
+  admit(id: string): Room | null {
+    if (!this.rooms.has(id) && this.rooms.size >= this.maxRooms) {
+      let dirtyIdle: Room | null = null;
+      let evictable: Room | null = null;
+      for (const room of this.rooms.values()) {
+        if (room.conns.size > 0) continue;
+        if (!room.dirty) {
+          evictable = room;
+          break;
+        }
+        dirtyIdle ??= room;
+      }
+      if (evictable) {
+        // A loading room has nothing to save; discard cancels its load.
+        this.discard(evictable);
+      } else {
+        if (dirtyIdle) void dirtyIdle.flush({ respectBackoff: true });
+        return null;
+      }
+    }
+    const room = this.get(id);
+    this.touch(room);
+    return room;
   }
 
   /** Returns the room, creating it if needed and cancelling a pending drop. */
@@ -338,9 +413,11 @@ export class RoomRegistry {
 
   /** Flushes the room and schedules its drop once it has no connections left. */
   release(room: Room): void {
-    if (room.conns.size > 0 || this.rooms.get(room.id) !== room) return;
+    if (this.halted || this.rooms.get(room.id) !== room) return;
+    this.touch(room);
+    if (room.conns.size > 0) return;
     this.cancelDrop(room);
-    void room.flush();
+    void room.flush({ respectBackoff: true });
     this.armDrop(room);
   }
 
@@ -382,12 +459,53 @@ export class RoomRegistry {
     }
   }
 
+  /**
+   * Stops every save but flushAll's: debounce and retry timers stop, and no
+   * room is released or dropped from now on.
+   */
+  haltSaves(): void {
+    this.halted = true;
+    for (const { timer } of this.drops.values()) clearTimeout(timer);
+    // A drop awaiting its flush sees its entry gone and stops there.
+    this.drops.clear();
+    for (const room of this.rooms.values()) room.haltSaves();
+  }
+
+  /**
+   * Waits up to `ms` for every save in flight to settle; the rooms whose
+   * save is still in flight then are abandoned (left to finish unawaited).
+   */
+  async settleSaves(ms: number): Promise<{ abandoned: number }> {
+    const saving = [...this.rooms.values()].filter((room) => room.saving);
+    if (saving.length === 0) return { abandoned: 0 };
+    let timer: NodeJS.Timeout | undefined;
+    const expired = new Promise<false>((resolve) => {
+      timer = setTimeout(() => resolve(false), ms);
+    });
+    try {
+      const settled = await Promise.all(
+        saving.map((room) =>
+          Promise.race([room.savesSettled().then(() => true), expired]),
+        ),
+      );
+      return { abandoned: settled.filter((ok) => !ok).length };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** Cancels every pending drop and destroys every room. */
   destroy(): void {
     for (const { timer } of this.drops.values()) clearTimeout(timer);
     this.drops.clear();
     for (const room of this.rooms.values()) room.destroy();
     this.rooms.clear();
+  }
+
+  /** Marks the room most recently used. */
+  private touch(room: Room): void {
+    this.rooms.delete(room.id);
+    this.rooms.set(room.id, room);
   }
 
   private armDrop(room: Room): void {
@@ -407,7 +525,7 @@ export class RoomRegistry {
       this.drops.delete(room);
       return;
     }
-    const clean = await room.flush();
+    const clean = await room.flush({ respectBackoff: true });
     // A rejoin, discard or destroy during the flush removed this drop.
     if (this.drops.get(room) !== drop) return;
     this.drops.delete(room);

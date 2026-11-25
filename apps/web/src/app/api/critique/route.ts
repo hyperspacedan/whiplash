@@ -5,10 +5,12 @@ import { CritiqueRequestSchema, resolveProvider } from "../../../critic/resolveP
 import {
   errorResponse,
   jsonResponse,
+  rejectForeignOrigin,
   rejectNonJson,
   logRequest,
   readUserKey,
   takeServerKeyToken,
+  takeUserKeyToken,
   routeError,
   UPSTREAM_TIMEOUT_MS,
   type LogCode,
@@ -25,6 +27,12 @@ export async function POST(req: Request): Promise<Response> {
   let provider: string | null = null;
   let model: string | null = null;
   const done = (code: LogCode) => logRequest("critique", { provider, model, ms: performance.now() - start, code });
+
+  const foreign = rejectForeignOrigin(req);
+  if (foreign) {
+    done("bad_request");
+    return foreign;
+  }
 
   const notJson = rejectNonJson(req);
   if (notJson) {
@@ -45,6 +53,7 @@ export async function POST(req: Request): Promise<Response> {
     provider = client?.provider ?? "rules";
     model = client?.model ?? null;
     if (usesServerKey) takeServerKeyToken(req);
+    else if (readUserKey(req)) takeUserKeyToken(req);
 
     // A client disconnect also cancels the upstream call.
     const signal = AbortSignal.any([req.signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]);

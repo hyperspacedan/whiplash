@@ -3,14 +3,13 @@ import path from "node:path";
 
 /*
  * A ws-server the persistence specs start and stop themselves (design §3.8 E2E 1–2): the
- * compiled `dist/index.js` on port 1335 with short save timers, so a test can wait for the
- * debounced save on stdout. Run `npm run build` first.
+ * compiled `dist/index.js` on port 1335 (or `port`) with short save timers, so a test can wait
+ * for the debounced save on stdout. Run `npm run build` first.
  */
 
 export const PERSIST_WS_PORT = 1335;
 const repoRoot = path.resolve(__dirname, "../../..");
 const entry = path.join(repoRoot, "apps/ws-server/dist/index.js");
-const healthUrl = `http://localhost:${PERSIST_WS_PORT}/health`;
 
 export type PersistServer = {
   /** Stop the server (SIGTERM: a clean shutdown with its flush) and resolve with its full stdout. */
@@ -23,16 +22,23 @@ export type PersistServer = {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export async function startPersistServer(opts: { dataDir: string }): Promise<PersistServer> {
+export async function startPersistServer(opts: { dataDir: string; port?: number }): Promise<PersistServer> {
+  const port = opts.port ?? PERSIST_WS_PORT;
+  const healthUrl = `http://localhost:${port}/health`;
   // CI points DATABASE_URL at Postgres; otherwise the spec's own PGlite dir (and never a blank URL).
   const databaseUrl = process.env.DATABASE_URL || "";
   const child = spawn(process.execPath, [entry], {
     cwd: repoRoot,
     env: {
       ...process.env,
-      WS_PORT: String(PERSIST_WS_PORT),
+      WS_PORT: String(port),
       WS_SAVE_DEBOUNCE_MS: "500",
       WS_SAVE_MAX_WAIT_MS: "2000",
+      // Every spec connects from localhost; lift the per-IP and room caps.
+      WS_MAX_CONNS_PER_IP: "1000",
+      WS_MAX_ROOMS: "10000",
+      WS_MAX_NEW_ROOMS_PER_IP_PER_MIN: "100000",
+      WS_MAX_ROOMS_PER_IP: "10000",
       DATABASE_URL: databaseUrl,
       ...(databaseUrl ? {} : { WHIPLASH_DATA_DIR: opts.dataDir }),
     },
@@ -82,7 +88,7 @@ export async function startPersistServer(opts: { dataDir: string }): Promise<Per
   for (;;) {
     if (!running) throw new Error(`ws-server exited before it was healthy\n${describe()}`);
     try {
-      if (stdout.includes(`listening on ${PERSIST_WS_PORT}`) && (await fetch(healthUrl)).ok) break;
+      if (stdout.includes(`listening on ${port}`) && (await fetch(healthUrl)).ok) break;
     } catch {
       // Not listening yet.
     }

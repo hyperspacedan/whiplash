@@ -1,10 +1,12 @@
 import { openStore, resolveDataDir } from "./persistence/store.js";
-import { parsePort } from "./port.js";
+import { parseAllowedOrigins } from "./admission.js";
+import { readLimits } from "./limits.js";
+import { resolvePort } from "./port.js";
 import { createWsServer } from "./server.js";
 
-const port = parsePort(process.env.WS_PORT);
+const port = resolvePort(process.env);
 if (port === null) {
-  console.error(`Invalid WS_PORT: ${process.env.WS_PORT}`);
+  console.error(`Invalid port: WS_PORT=${process.env.WS_PORT ?? ""} PORT=${process.env.PORT ?? ""}`);
   process.exit(1);
 }
 
@@ -18,7 +20,7 @@ function positiveInt(value: string | undefined): number | undefined {
 // Every line goes to stdout, so one stream carries saves and shutdown.
 const log = (line: string) => console.log(line);
 
-const opened = await openStore(process.env);
+const opened = await openStore(process.env, { log });
 if (!opened.ok && opened.code === "locked") {
   // Running unpersisted beside the holder would quietly save nothing; refuse instead.
   console.error(
@@ -38,9 +40,18 @@ if (opened.ok) {
   log(`PERSISTENCE DISABLED: ${opened.reason.replace(/\s+/g, " ").trim()}`);
 }
 
+const allowedOrigins = parseAllowedOrigins(process.env.ALLOWED_ORIGINS);
+if (allowedOrigins === null && process.env.NODE_ENV === "production") {
+  log("ALLOWED_ORIGINS is unset: any site can connect");
+}
+
 const server = await createWsServer({
   port,
   log,
+  limits: readLimits(process.env, log),
+  allowedOrigins,
+  env: process.env,
+  persistence: opened.ok ? opened.kind : "disabled",
   store: opened.ok ? opened.store : null,
   saveDebounceMs: positiveInt(process.env.WS_SAVE_DEBOUNCE_MS),
   saveMaxWaitMs: positiveInt(process.env.WS_SAVE_MAX_WAIT_MS),
