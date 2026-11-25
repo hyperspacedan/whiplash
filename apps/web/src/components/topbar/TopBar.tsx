@@ -49,9 +49,10 @@ const CONNECTION: Record<ConnectionStatus, { label: string; dot: string }> = {
   connected: { label: "Live", dot: "var(--draw-green)" },
   connecting: { label: "Connecting…", dot: "var(--draw-amber)" },
   offline: { label: "Offline", dot: "var(--danger)" },
+  waking: { label: "Waking the server…", dot: "var(--draw-amber)" },
 };
 
-function ConnectionPill() {
+export function ConnectionPill() {
   const status = useConnectionStatus();
   const { label, dot } = CONNECTION[status];
   return (
@@ -62,7 +63,12 @@ function ConnectionPill() {
       title="Connection to the collaboration server"
       className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border px-2.5 text-[13px] font-medium text-muted"
     >
-      <span aria-hidden className="size-2 flex-none rounded-full" style={{ background: dot }} />
+      <span
+        aria-hidden
+        data-testid="topbar-connection-dot"
+        className="size-2 flex-none rounded-full"
+        style={{ background: dot }}
+      />
       {/* A bare "Live" means little to a screen reader announcing a status change. */}
       <span className="sr-only">Sync status: </span>
       <span data-testid="topbar-connection-label">{label}</span>

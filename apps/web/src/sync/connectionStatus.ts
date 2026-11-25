@@ -1,5 +1,11 @@
-/** What the top-bar pill shows. */
-export type ConnectionStatus = "connecting" | "connected" | "offline";
+/**
+ * What the top-bar pill shows. `waking` is only shown for a server that sleeps
+ * when idle, before the session's first connection (see `wakingStatus`).
+ */
+export type ConnectionStatus = "connecting" | "connected" | "offline" | "waking";
+
+/** How long a sleeping server gets to wake before the pill falls back to Offline. */
+export const WAKE_FALLBACK_MS = 90_000;
 
 /**
  * y-websocket provider events: the `status` values, `closed` (a permanent
@@ -39,4 +45,18 @@ export function nextStatus(prev: ConnectionStatus, event: ProviderStatusEvent): 
     case "connecting":
       return prev === "connected" ? "connecting" : "offline";
   }
+}
+
+/**
+ * The status to show for a server that may be asleep (`sleeps`): until a
+ * connection has opened in this session and while the wake window
+ * (`WAKE_FALLBACK_MS`) hasn't run out, a not-yet-connected status reads
+ * `waking`. After that, or without `sleeps`, `status` is shown unchanged.
+ */
+export function wakingStatus(
+  status: ConnectionStatus,
+  wake: { sleeps: boolean; opened: boolean; expired: boolean },
+): ConnectionStatus {
+  if (!wake.sleeps || wake.opened || wake.expired) return status;
+  return status === "offline" || status === "connecting" ? "waking" : status;
 }

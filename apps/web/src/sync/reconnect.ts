@@ -13,7 +13,11 @@ export function shouldReconnect(code: number): boolean {
   return !(code >= 4400 && code < 4500) && code !== 4503 && code !== 1009 && code !== 1003;
 }
 
-/** Cool-down before the one manual retry after a transient rejection (4429, 4503); null for other codes. */
+/**
+ * Cool-down before retrying after a transient rejection (4429, 4503): the
+ * client reconnects after each such close, so it retries every 10 s while the
+ * server keeps refusing. Null for other codes.
+ */
 export function cooldownMs(code: number): number | null {
   return code === 4429 || code === 4503 ? 10_000 : null;
 }

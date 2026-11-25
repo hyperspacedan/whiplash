@@ -497,3 +497,13 @@ A log of non-obvious technical decisions: what the situation was, what was caugh
 - **Postgres queries time out:** `statement_timeout: 10_000` (server-side cancel) and `query_timeout: 15_000` (client-side, so a half-open connection cannot hang `save()`, `load()` or `pool.end()`).
 - **The root 404 is generic ("Page not found");** `/board/[roomId]/not-found.tsx` keeps the board copy for an invalid id.
 **Why:** Each closes a gap where the server or the UI said something untrue.
+
+## 2026-11-25 — Phase 5 Task 6: waking-up experience
+
+**Context:** On a host that sleeps the ws-server when idle (`WS_SERVER_SLEEPS=true`), the first connection can take up to a minute.
+**Decisions:**
+- **`waking` is a display state, not a provider state.** `nextStatus` still folds raw provider events; `wakingStatus` maps a not-yet-connected status to `waking` until the session's first connection opens or 90 s (`WAKE_FALLBACK_MS`) pass. A later drop reads "Connecting…"/"Offline", never "Waking".
+- **The waking banner sits over the canvas** (`pointer-events-none`), so the board stays fully usable while the server wakes.
+- **The landing pre-warm is a separate client component (`landing/Prewarm.tsx`)**, because `Landing` is a server component; `healthUrlFor` lives in `sync/prewarm.ts`.
+- **Corrected (Task 5 review): a close notice is not repeated until a connection opens again.** Under a persistent 4429/4503 the cool-down reconnect re-fired the same toast every 10 s. A different notice still shows. The `cooldownMs` comment no longer calls it "the one manual retry": the client retries every 10 s while the server keeps refusing.
+**Why:** A sleeping server should look like it is starting, not broken, without changing what a real outage looks like.

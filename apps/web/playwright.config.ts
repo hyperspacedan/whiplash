@@ -54,5 +54,14 @@ export default defineConfig({
       url: "http://localhost:3101",
       reuseExistingServer,
     },
+    {
+      // The waking spec's web app, as deployed with a ws-server that sleeps when idle. Its
+      // ws-server (1337) is started late by the spec itself, so it is down when the page loads.
+      command: "npm run start -w apps/web -- -p 3103",
+      cwd: repoRoot,
+      env: { WS_URL: "ws://localhost:1337", WS_SERVER_SLEEPS: "true", ...criticEnv },
+      url: "http://localhost:3103",
+      reuseExistingServer,
+    },
   ],
 });

@@ -28,9 +28,18 @@ vi.mock("y-websocket", () => ({
   },
 }));
 
+import { WAKE_FALLBACK_MS } from "./connectionStatus";
 import { useBoardDoc } from "./useBoardDoc";
 
 const providers = () => h.created as FakeProvider[];
+
+/** Call every handler the hook registered for `event` on `p`. */
+const emit = (p: FakeProvider, event: string, arg?: unknown) =>
+  act(() => {
+    for (const [name, fn] of p.on.mock.calls) if (name === event) (fn as (a: unknown) => void)(arg);
+  });
+const close = (p: FakeProvider, code: number) => emit(p, "connection-close", { code });
+const status = (p: FakeProvider, s: "connected" | "connecting" | "disconnected") => emit(p, "status", { status: s });
 
 describe("useBoardDoc lifecycle", () => {
   beforeEach(() => {
@@ -123,6 +132,75 @@ describe("useBoardDoc lifecycle", () => {
       unmount();
       vi.advanceTimersByTime(20_000);
       expect(p.connect).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("close notices", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it("shows a repeated notice once until a connection opens again", () => {
+      const onNotice = vi.fn();
+      renderHook(() => useBoardDoc("room-a", "ws://x", onNotice));
+      const p = providers()[0];
+      close(p, 4429);
+      vi.advanceTimersByTime(10_000);
+      close(p, 4429);
+      expect(onNotice).toHaveBeenCalledTimes(1);
+      expect(onNotice).toHaveBeenCalledWith("You're sending changes too fast; reconnecting shortly.");
+      // A different notice still shows.
+      close(p, 4503);
+      expect(onNotice).toHaveBeenCalledTimes(2);
+      // A connection opened, then closed with the same code: shown again.
+      p.wsconnected = true;
+      close(p, 4503);
+      expect(onNotice).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  describe("waking a sleeping server", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it("reads failed attempts before the first connection as waking", () => {
+      const { result } = renderHook(() => useBoardDoc("room-a", "ws://x", undefined, { sleeps: true }));
+      const p = providers()[0];
+      expect(result.current.status).toBe("waking");
+      emit(p, "connection-error");
+      emit(p, "connection-close", { code: 1006 });
+      status(p, "connecting");
+      expect(result.current.status).toBe("waking");
+    });
+
+    it("shows the real status once connected, and a later drop never reads waking", () => {
+      const { result } = renderHook(() => useBoardDoc("room-a", "ws://x", undefined, { sleeps: true }));
+      const p = providers()[0];
+      status(p, "connected");
+      expect(result.current.status).toBe("connected");
+      status(p, "disconnected");
+      expect(result.current.status).toBe("offline");
+      status(p, "connecting");
+      expect(result.current.status).toBe("offline");
+      act(() => vi.advanceTimersByTime(WAKE_FALLBACK_MS));
+      expect(result.current.status).toBe("offline");
+    });
+
+    it("falls back to offline after 90 s without a connection", () => {
+      const { result } = renderHook(() => useBoardDoc("room-a", "ws://x", undefined, { sleeps: true }));
+      const p = providers()[0];
+      emit(p, "connection-close", { code: 1006 });
+      act(() => vi.advanceTimersByTime(WAKE_FALLBACK_MS - 1));
+      expect(result.current.status).toBe("waking");
+      act(() => vi.advanceTimersByTime(1));
+      expect(result.current.status).toBe("offline");
+    });
+
+    it("behaves as before without sleeps", () => {
+      const { result } = renderHook(() => useBoardDoc("room-a", "ws://x"));
+      const p = providers()[0];
+      expect(result.current.status).toBe("connecting");
+      emit(p, "connection-close", { code: 1006 });
+      expect(result.current.status).toBe("offline");
     });
   });
 });

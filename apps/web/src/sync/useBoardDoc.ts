@@ -4,7 +4,13 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, us
 import { WebsocketProvider } from "y-websocket";
 import * as Y from "yjs";
 import { closeNotice } from "./closeNotice";
-import { nextStatus, type ConnectionStatus, type ProviderStatusEvent } from "./connectionStatus";
+import {
+  nextStatus,
+  WAKE_FALLBACK_MS,
+  wakingStatus,
+  type ConnectionStatus,
+  type ProviderStatusEvent,
+} from "./connectionStatus";
 import { cooldownMs, shouldReconnect } from "./reconnect";
 
 type StatusStore = {
@@ -18,15 +24,27 @@ type StatusStore = {
  * Created right after `connect()`: its synchronous `connecting` is the
  * initial value, and the socket opens (or fails) asynchronously, so no
  * later event is missed.
+ *
+ * With `sleeps` (a server that sleeps when idle), the status reads `waking`
+ * until the first connection opens or `WAKE_FALLBACK_MS` has passed.
  */
-function createStatusStore(provider: WebsocketProvider): StatusStore {
+function createStatusStore(provider: WebsocketProvider, sleeps: boolean): StatusStore {
   let status: ConnectionStatus = provider.wsconnected ? "connected" : "connecting";
+  const wake = { sleeps, opened: status === "connected", expired: false };
   const listeners = new Set<() => void>();
+  const notify = () => listeners.forEach((l) => l());
+  const wakeTimer = sleeps
+    ? setTimeout(() => {
+        wake.expired = true;
+        notify();
+      }, WAKE_FALLBACK_MS)
+    : null;
   const apply = (event: ProviderStatusEvent) => {
     const next = nextStatus(status, event);
     if (next === status) return;
     status = next;
-    listeners.forEach((l) => l());
+    if (next === "connected") wake.opened = true;
+    notify();
   };
   const onStatus = ({ status: s }: { status: "connected" | "connecting" | "disconnected" }) => apply(s);
   const onClosed = () => apply("closed");
@@ -37,12 +55,13 @@ function createStatusStore(provider: WebsocketProvider): StatusStore {
   provider.on("connection-error", onSocketError);
   provider.on("connection-close", onSocketClose);
   return {
-    get: () => status,
+    get: () => wakingStatus(status, wake),
     subscribe: (onChange) => {
       listeners.add(onChange);
       return () => listeners.delete(onChange);
     },
     destroy: () => {
+      if (wakeTimer) clearTimeout(wakeTimer);
       provider.off("status", onStatus);
       provider.off("closed", onClosed);
       provider.off("connection-error", onSocketError);
@@ -73,8 +92,10 @@ export function useBoardDoc(
   roomId: string,
   wsUrl: string,
   onNotice?: (text: string) => void,
+  opts?: { sleeps?: boolean },
 ): { doc: Y.Doc | null; provider: WebsocketProvider | null; status: ConnectionStatus } {
   const key = `${wsUrl}\n${roomId}`;
+  const sleeps = opts?.sleeps ?? false;
   // Service objects only (the doc container + its provider); nodes/edges live inside the doc.
   const [session, setSession] = useState<Session | null>(null);
   // Latest callback without re-creating the provider when its identity changes.
@@ -93,11 +114,18 @@ export function useBoardDoc(
     });
     // `event` is null when the client closed the socket itself.
     let cooldown: ReturnType<typeof setTimeout> | null = null;
+    // The last notice shown; not repeated (e.g. on every cool-down retry) until a connection opens again.
+    let lastNotice: string | null = null;
     const onConnectionClose = (event: CloseEvent | null) => {
+      // Still set while the socket that is closing had opened (y-websocket clears it after this event).
+      if (provider?.wsconnected) lastNotice = null;
       if (!event) return;
       const text = closeNotice(event.code);
-      if (text) onNoticeRef.current?.(text);
-      // The provider stops retrying for these codes; try once more after the cool-down.
+      if (text && text !== lastNotice) {
+        lastNotice = text;
+        onNoticeRef.current?.(text);
+      }
+      // The provider stops retrying for these codes; retry after the cool-down (each refusal re-arms it).
       const wait = cooldownMs(event.code);
       if (wait !== null && provider) {
         if (cooldown) clearTimeout(cooldown);
@@ -112,13 +140,12 @@ export function useBoardDoc(
     try {
       // Throws synchronously (via `new WebSocket`) for a malformed URL; the board still works locally.
       provider.connect();
-      status = createStatusStore(provider);
+      status = createStatusStore(provider, sleeps);
     } catch (err) {
       console.error(`Whiplash: could not connect to ${wsUrl}; editing locally only.`, err);
       provider.destroy();
       provider = null;
     }
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- publishing an effect-owned external resource
     setSession({ key, doc, provider, status });
     return () => {
       if (cooldown) clearTimeout(cooldown);
@@ -126,7 +153,7 @@ export function useBoardDoc(
       provider?.destroy();
       doc.destroy();
     };
-  }, [key, roomId, wsUrl]);
+  }, [key, roomId, wsUrl, sleeps]);
 
   const current = session?.key === key ? session : null;
   const store = current?.status ?? null;

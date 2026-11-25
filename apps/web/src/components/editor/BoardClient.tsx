@@ -8,11 +8,13 @@ import { ToastProvider, useToast } from "../ui/ToastContext";
 import { BoardProvider } from "./BoardContext";
 import { Editor, EditorSkeleton } from "./Editor";
 
+type RoomProps = { roomId: string; wsUrl: string; wsServerSleeps: boolean };
+
 /** The synced editor for one room; shows the shell skeleton until the doc exists. */
-function RoomBody({ roomId, wsUrl }: { roomId: string; wsUrl: string }) {
+function RoomBody({ roomId, wsUrl, wsServerSleeps }: RoomProps) {
   const show = useToast();
   const onNotice = useCallback((text: string) => show("error", text), [show]);
-  const { doc, provider, status } = useBoardDoc(roomId, wsUrl, onNotice);
+  const { doc, provider, status } = useBoardDoc(roomId, wsUrl, onNotice, { sleeps: wsServerSleeps });
   if (!doc) return <EditorSkeleton />;
   return (
     <ConnectionStatusContext.Provider value={status}>
@@ -24,10 +26,10 @@ function RoomBody({ roomId, wsUrl }: { roomId: string; wsUrl: string }) {
 }
 
 /** The toast host sits above the doc so sync notices work before the editor mounts. */
-function Room({ roomId, wsUrl }: { roomId: string; wsUrl: string }) {
+function Room(props: RoomProps) {
   return (
     <ToastProvider>
-      <RoomBody roomId={roomId} wsUrl={wsUrl} />
+      <RoomBody {...props} />
     </ToastProvider>
   );
 }
@@ -36,10 +38,13 @@ function Room({ roomId, wsUrl }: { roomId: string; wsUrl: string }) {
 export function BoardClient({
   roomId,
   wsUrl,
+  wsServerSleeps,
   criticServerDefault,
 }: {
   roomId: string;
   wsUrl: string;
+  /** The ws-server sleeps when idle, so a first connection may take a while (shows "waking"). */
+  wsServerSleeps: boolean;
   criticServerDefault: CriticServerDefault | null;
 }) {
   const provider = criticServerDefault?.provider;
@@ -51,7 +56,7 @@ export function BoardClient({
 
   return (
     <CriticConfigContext.Provider value={criticConfig}>
-      <Room key={roomId} roomId={roomId} wsUrl={wsUrl} />
+      <Room key={roomId} roomId={roomId} wsUrl={wsUrl} wsServerSleeps={wsServerSleeps} />
     </CriticConfigContext.Provider>
   );
 }

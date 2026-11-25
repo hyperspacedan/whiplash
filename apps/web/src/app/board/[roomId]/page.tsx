@@ -32,11 +32,17 @@ export default async function BoardPage({ params }: PageProps<"/board/[roomId]">
   await connection();
   if (process.env.NODE_ENV === "production" && !process.env.WS_URL?.trim()) warnUnsetWsUrl();
   const wsUrl = resolveWsUrl(process.env.WS_URL, warnInvalidWsUrl);
+  const wsServerSleeps = process.env.WS_SERVER_SLEEPS === "true";
   // Only the provider name and model reach the client, never a key.
   const criticServerDefault = getServerDefault(process.env);
   return (
     <Suspense fallback={<EditorSkeleton />}>
-      <BoardClient roomId={roomId} wsUrl={wsUrl} criticServerDefault={criticServerDefault} />
+      <BoardClient
+        roomId={roomId}
+        wsUrl={wsUrl}
+        wsServerSleeps={wsServerSleeps}
+        criticServerDefault={criticServerDefault}
+      />
     </Suspense>
   );
 }

@@ -12,6 +12,7 @@ import { Palette } from "../palette/Palette";
 import { PaletteDragProvider, usePaletteDrag } from "../palette/useDnD";
 import { TopBarActions } from "../topbar/TopBar";
 import { useBoard } from "./BoardContext";
+import { WakingBanner } from "./WakingBanner";
 
 function Logo() {
   return (
@@ -112,6 +113,7 @@ function Shell() {
         <Palette onNewCustom={openNewCustom} onEditDef={editCustom} />
         <main className="relative min-w-0 flex-1">
           <Canvas />
+          <WakingBanner />
         </main>
         <aside className="flex h-full w-72 flex-none flex-col border-l border-border bg-surface">
           <section data-testid="inspector" aria-label="Inspector" className="max-h-[50%] flex-none overflow-y-auto">

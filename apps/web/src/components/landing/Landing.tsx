@@ -1,4 +1,5 @@
 import { NewBoardButton } from "./NewBoardButton";
+import { Prewarm } from "./Prewarm";
 
 export const GITHUB_URL = "https://github.com/24f2000058/whiplash";
 
@@ -9,9 +10,11 @@ const FEATURES = [
   "Boards are saved, so a link always comes back",
 ];
 
-export function Landing() {
+/** `prewarmWsUrl`: a ws-server that sleeps when idle, woken on load; null when it doesn't sleep. */
+export function Landing({ prewarmWsUrl }: { prewarmWsUrl: string | null }) {
   return (
     <main className="flex flex-1 justify-center overflow-y-auto bg-canvas px-6 py-10">
+      {prewarmWsUrl && <Prewarm wsUrl={prewarmWsUrl} />}
       {/* my-auto centers vertically but, unlike items-center, never clips the top on a short viewport. */}
       <div className="my-auto w-full max-w-xl">
         <p className="font-mono text-sm font-medium text-muted">Whiplash</p>
