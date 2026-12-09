@@ -8,8 +8,9 @@ services:
     dockerfilePath: ./apps/ws-server/Dockerfile
     dockerContext: .
     healthCheckPath: /health
-    # The server's worst-case shutdown is 13 s (10 s flush + 2 s settle + 1 s close grace).
-    maxShutdownDelaySeconds: 30
+    # The server's worst-case shutdown is 13 s (10 s flush + 2 s settle + 1 s close grace), inside
+    # Render's default 30 s SIGTERM-to-SIGKILL delay. maxShutdownDelaySeconds is rejected for
+    # free-plan services, so the default applies.
     # Deploy only when the ws-server (or the lockfile its image installs from) changes.
     buildFilter:
       paths:
