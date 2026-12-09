@@ -171,7 +171,7 @@ each one needs a URL from the one before.
    table on first start; to run the migrations by hand instead, build and run
    `DATABASE_URL=<url> npm run db:migrate -w apps/ws-server`.
 2. **Render.** Click
-   [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/24f2000058/whiplash)
+   [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/hyperspacedan/whiplash)
    (from a fork, use the same link with your fork's URL after `repo=`). The Blueprint
    (`render.yaml`) creates one free Docker web service from `apps/ws-server/Dockerfile` and asks for:
    - `DATABASE_URL`: the Neon URL from step 1.

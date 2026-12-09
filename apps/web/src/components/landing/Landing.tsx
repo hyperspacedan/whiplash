@@ -1,7 +1,7 @@
 import { NewBoardButton } from "./NewBoardButton";
 import { Prewarm } from "./Prewarm";
 
-export const GITHUB_URL = "https://github.com/24f2000058/whiplash";
+export const GITHUB_URL = "https://github.com/hyperspacedan/whiplash";
 
 const FEATURES = [
   "Live multiplayer canvas, with everyone's cursors",
