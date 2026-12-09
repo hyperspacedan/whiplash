@@ -9,7 +9,7 @@ test("the landing has a heading, a New board button and a GitHub link", async ({
   await expect(page.getByRole("button", { name: "New board" })).toBeVisible();
   await expect(page.getByRole("link", { name: /GitHub/ })).toHaveAttribute(
     "href",
-    "https://github.com/24f2000058/whiplash",
+    "https://github.com/hyperspacedan/whiplash",
   );
 });
 
