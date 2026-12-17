@@ -72,7 +72,7 @@ export interface WsServerOptions {
   limits?: Partial<Limits>;
   /** Allowed Origin header values; absent or null allows every origin. */
   allowedOrigins?: string[] | null;
-  /** Environment read by clientIp (TRUSTED_IP_HEADER, RENDER). */
+  /** Environment read by clientIp (TRUSTED_IP_HEADER, RENDER) and for WS_LOG_UPGRADES. */
   env?: NodeJS.ProcessEnv;
   /** Reported by /health. */
   persistence?: "postgres" | "pglite" | "disabled";
@@ -172,6 +172,8 @@ export async function createWsServer({
   /** Bytes queued while rooms load, across every connection. */
   let queuedBytesTotal = 0;
 
+  const logUpgrades = env.WS_LOG_UPGRADES === "1";
+
   const server = http.createServer((req, res) => {
     if (req.method === "GET" && req.url === "/health") {
       if (closing) {
@@ -200,7 +202,13 @@ export async function createWsServer({
     const roomId = roomFromRequest(req);
     const originOk = isOriginAllowed(req.headers.origin, allowedOrigins);
     const ip = ipBucket(clientIp(req, env));
+    // A deploy diagnostic: shows whether upgrades reach this process at all. Never the client address.
+    const roomLabel = roomId ?? "(invalid)";
+    if (logUpgrades) {
+      log(`ws-server: upgrade received: room ${roomLabel}, origin ${originOk ? "allowed" : "rejected"}`);
+    }
     wss.handleUpgrade(req, socket, head, (conn) => {
+      if (logUpgrades) log(`ws-server: upgrade completed: room ${roomLabel}`);
       // First, before any rejection: ws emits 'error' for a protocol
       // violation (e.g. an invalid or oversized frame), and an unhandled one
       // would crash the process. ws then closes the socket itself; cleanup
