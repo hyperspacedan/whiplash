@@ -546,3 +546,13 @@ A log of non-obvious technical decisions: what the situation was, what was caugh
 - **Store errors are logged cause first, on one line, still redacted.** drizzle's "Failed query" wrapper carries the SQL text, so with the cause appended a 200-char log line cut it off; on Neon that cause is the main signal.
 - **Example origins are a placeholder (`https://<your-project>.vercel.app`),** so copying the example never allowlists someone else's site. Both CI jobs time out after 30 minutes.
 **Why:** The public ws-server must not be crashable or lockable by one client, and the UI must not tell a deployer to wait for a server that has refused them.
+
+## 2026-12-17 — Live-deploy sync fixes
+
+**Context:** On the Render deploy, two people on one board both saw Live but nothing synced. `WS_LOG_UPGRADES=1` showed every connection arriving and refused as `origin rejected`: the `ALLOWED_ORIGINS` value didn't exactly equal the browser's `Origin`. Probing also showed that Render's proxy passes data frames but drops the server's close frames: a refused client saw no 4403, only a 1006 about 20 s later, and kept retrying.
+**Decisions:**
+- **The pill reads Live only once the connection has synced.** An open socket alone showed Live even while the server was refusing it.
+- **`ALLOWED_ORIGINS` entries are normalised** to what browsers send (`new URL(entry).origin`: quotes, path and trailing slash ignored). Non-URL entries are dropped and logged; a set but unusable list denies every site rather than allowing all. The parsed list is logged at startup.
+- **`WS_LOG_UPGRADES=1`** logs each upgrade's room and origin verdict (the rejected `Origin` value, never the client address). Off by default.
+- **The server sends a refusal message (type 100: code, reason) before every close it initiates** (rejections and shutdown's 1001). The client handles it by running y-websocket's own close path with that code, so notices, cool-downs, `closed` and waking behave as if the close frame had arrived; the real close frame, if it does arrive, is then ignored. Old clients log "Unable to compute message" and carry on as before.
+**Why:** On the deploy a refusal must be visible and stop retries, and "Live" must mean the board is actually shared.

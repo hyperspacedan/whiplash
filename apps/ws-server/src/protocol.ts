@@ -17,6 +17,23 @@ const syncUpdate = 2;
 export const messageSync = 0;
 export const messageAwareness = 1;
 
+/**
+ * Sent just before the server closes a connection: the close code and reason
+ * as a data message. Some proxies (Render's, in front of the deployed server)
+ * pass data frames but drop the server's close frame, so the client would
+ * otherwise only see an abnormal close (1006) about 20 s later. Not a
+ * y-websocket type: clients without a handler log and ignore it.
+ */
+export const messageRefusal = 100;
+
+export function encodeRefusal(code: number, reason: string): Uint8Array {
+  const encoder = encoding.createEncoder();
+  encoding.writeVarUint(encoder, messageRefusal);
+  encoding.writeVarUint(encoder, code);
+  encoding.writeVarString(encoder, reason);
+  return encoding.toUint8Array(encoder);
+}
+
 export const ROOM_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** `'/abc'` → `'abc'`; anything that is not exactly one valid segment → `null`. */
