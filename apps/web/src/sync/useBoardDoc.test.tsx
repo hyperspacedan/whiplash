@@ -240,6 +240,30 @@ describe("useBoardDoc lifecycle", () => {
       expect(result.current.status).toBe("offline");
     });
 
+    it("does not show Live for an open socket that never syncs", () => {
+      const { result } = renderHook(() => useBoardDoc("room-a", "ws://x"));
+      const p = providers()[0];
+      p.wsconnected = true;
+      status(p, "connected");
+      expect(result.current.status).toBe("connecting");
+      emit(p, "sync", true);
+      expect(result.current.status).toBe("connected");
+      // A drop clears sync before the status event; a reopened socket is not Live until it syncs again.
+      emit(p, "sync", false);
+      status(p, "disconnected");
+      status(p, "connected");
+      expect(result.current.status).toBe("connecting");
+    });
+
+    it("keeps waking while a socket is open but not yet synced", () => {
+      const { result } = renderHook(() => useBoardDoc("room-a", "ws://x", undefined, { sleeps: true }));
+      const p = providers()[0];
+      status(p, "connected");
+      expect(result.current.status).toBe("waking");
+      emit(p, "sync", true);
+      expect(result.current.status).toBe("connected");
+    });
+
     it("behaves as before without sleeps", () => {
       const { result } = renderHook(() => useBoardDoc("room-a", "ws://x"));
       const p = providers()[0];

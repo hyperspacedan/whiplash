@@ -30,10 +30,15 @@ type StatusStore = {
  * server refuses the client for good (e.g. 4403, 4430: the provider emits
  * `closed` and stops). A socket that opens and is then refused with a
  * cool-down (4429, 4503) never syncs and is retried, so it doesn't count.
+ *
+ * An open socket reads `connecting` (or `waking`) until it has synced: an
+ * opened socket alone doesn't mean the board is shared with anyone.
  */
 function createStatusStore(provider: WebsocketProvider, sleeps: boolean): StatusStore {
   let status: ConnectionStatus = provider.wsconnected ? "connected" : "connecting";
   const wake = { sleeps, opened: provider.synced, expired: false };
+  /** Whether the current connection has synced; an open socket isn't Live until it has. */
+  let synced = provider.synced;
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((l) => l());
   const wakeTimer = sleeps
@@ -48,9 +53,10 @@ function createStatusStore(provider: WebsocketProvider, sleeps: boolean): Status
     status = next;
     notify();
   };
-  const onSync = (synced: boolean) => {
-    if (!synced || wake.opened) return;
-    wake.opened = true;
+  const onSync = (isSynced: boolean) => {
+    if (isSynced === synced) return;
+    synced = isSynced;
+    if (isSynced) wake.opened = true;
     notify();
   };
   const onStatus = ({ status: s }: { status: "connected" | "connecting" | "disconnected" }) => apply(s);
@@ -70,7 +76,7 @@ function createStatusStore(provider: WebsocketProvider, sleeps: boolean): Status
   provider.on("connection-close", onSocketClose);
   provider.on("sync", onSync);
   return {
-    get: () => wakingStatus(status, wake),
+    get: () => wakingStatus(status === "connected" && !synced ? "connecting" : status, wake),
     subscribe: (onChange) => {
       listeners.add(onChange);
       return () => listeners.delete(onChange);

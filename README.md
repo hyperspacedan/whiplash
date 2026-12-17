@@ -62,6 +62,7 @@ Copy `.env.example` as a reference. Every variable is optional.
 | `PORT` | ws-server | Used when `WS_PORT` is unset. Render sets it. |
 | `ALLOWED_ORIGINS` | ws-server | Comma-separated origins allowed to connect (exact matches, e.g. `https://<your-project>.vercel.app`). Others are closed with code 4403. Unset allows all: set it in production. |
 | `TRUSTED_IP_HEADER` | both | Header carrying the real client IP for rate limits. Beats platform detection (`true-client-ip` on Render, `x-real-ip` on Vercel). Only name a header your proxy overwrites. |
+| `WS_LOG_UPGRADES` | ws-server | Set to `1` to log one line per WebSocket upgrade (room and whether the origin is allowed; never the client address). A deploy diagnostic for "connected but never syncs". |
 | `WS_MAX_*`, `WS_MSG_*`, `WS_BYTE_*` | ws-server | Connection, room, rate and buffer limits. Defaults and names are in `.env.example`. |
 | `DATABASE_URL` | ws-server | Postgres connection string. Empty or unset means embedded PGlite. |
 | `WHIPLASH_DATA_DIR` | ws-server | PGlite data directory. Leave unset for the default (`apps/ws-server/.data/pglite`); to move it, set an absolute path, because a relative one resolves against the cwd (`apps/ws-server` under npm). |
