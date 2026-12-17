@@ -63,6 +63,19 @@ describe("parseAllowedOrigins", () => {
     expect(parseAllowedOrigins("")).toBeNull();
     expect(parseAllowedOrigins(undefined)).toBeNull();
   });
+  it("normalises entries to the form browsers send in Origin", () => {
+    expect(
+      parseAllowedOrigins(
+        'https://whiplash-one.vercel.app/, "https://B.example.com", https://c.app/board/x',
+      ),
+    ).toEqual(["https://whiplash-one.vercel.app", "https://b.example.com", "https://c.app"]);
+  });
+
+  it("drops entries that aren't http(s) origins, keeping the rest", () => {
+    expect(parseAllowedOrigins("whiplash-one.vercel.app, https://ok.app")).toEqual(["https://ok.app"]);
+    // Set but unusable denies every site rather than allowing all.
+    expect(parseAllowedOrigins("not a url")).toEqual([]);
+  });
 });
 
 describe("ipBucket", () => {

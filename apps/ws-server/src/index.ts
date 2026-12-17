@@ -1,5 +1,5 @@
 import { openStore, resolveDataDir } from "./persistence/store.js";
-import { parseAllowedOrigins } from "./admission.js";
+import { invalidOriginEntries, parseAllowedOrigins } from "./admission.js";
 import { readLimits } from "./limits.js";
 import { resolvePort } from "./port.js";
 import { createWsServer } from "./server.js";
@@ -43,6 +43,13 @@ if (opened.ok) {
 const allowedOrigins = parseAllowedOrigins(process.env.ALLOWED_ORIGINS);
 if (allowedOrigins === null && process.env.NODE_ENV === "production") {
   log("ALLOWED_ORIGINS is unset: any site can connect");
+}
+for (const entry of invalidOriginEntries(process.env.ALLOWED_ORIGINS)) {
+  log(`ALLOWED_ORIGINS: ignoring ${JSON.stringify(entry)}, not an http(s) URL`);
+}
+if (allowedOrigins !== null) {
+  // Origins are public, so the list is safe to log; it shows what incoming Origin headers must equal.
+  log(`allowed origins: ${allowedOrigins.length > 0 ? allowedOrigins.join(", ") : "(none: every site is refused)"}`);
 }
 
 const server = await createWsServer({

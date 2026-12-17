@@ -205,7 +205,10 @@ export async function createWsServer({
     // A deploy diagnostic: shows whether upgrades reach this process at all. Never the client address.
     const roomLabel = roomId ?? "(invalid)";
     if (logUpgrades) {
-      log(`ws-server: upgrade received: room ${roomLabel}, origin ${originOk ? "allowed" : "rejected"}`);
+      const verdict = originOk
+        ? "allowed"
+        : `rejected (${JSON.stringify(req.headers.origin ?? null).slice(0, 200)})`;
+      log(`ws-server: upgrade received: room ${roomLabel}, origin ${verdict}`);
     }
     wss.handleUpgrade(req, socket, head, (conn) => {
       if (logUpgrades) log(`ws-server: upgrade completed: room ${roomLabel}`);
