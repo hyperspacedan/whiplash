@@ -61,13 +61,41 @@ export function ipBucket(ip: string): string {
   return `${groups.slice(0, 4).map((g) => g.toString(16)).join(":")}::/64`;
 }
 
-/** The comma-separated allowlist, trimmed; null (allow all) when unset or blank. */
+/**
+ * An allowlist entry as a browser would send it in `Origin` (scheme://host[:port],
+ * lowercase, no path or trailing slash), or null if it isn't an http(s) URL.
+ * Quotes around the entry are ignored.
+ */
+export function normaliseOrigin(entry: string): string | null {
+  const unquoted = entry.trim().replace(/^(["'])(.*)\1$/, "$2").trim();
+  try {
+    const url = new URL(unquoted);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The comma-separated allowlist, normalised (see `normaliseOrigin`). Null
+ * (allow all) when unset or blank; entries that aren't http(s) URLs are
+ * dropped, so a set but unusable list is empty and denies every site.
+ */
 export function parseAllowedOrigins(raw: string | undefined): string[] | null {
-  const list = (raw ?? "")
+  const entries = (raw ?? "")
     .split(",")
     .map((s) => s.trim())
     .filter((s) => s !== "");
-  return list.length > 0 ? list : null;
+  if (entries.length === 0) return null;
+  return entries.map(normaliseOrigin).filter((o): o is string => o !== null);
+}
+
+/** Entries of the raw allowlist that `parseAllowedOrigins` drops. */
+export function invalidOriginEntries(raw: string | undefined): string[] {
+  return (raw ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s !== "" && normaliseOrigin(s) === null);
 }
 
 export function isOriginAllowed(

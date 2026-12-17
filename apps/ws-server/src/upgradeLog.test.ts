@@ -44,7 +44,7 @@ describe("WS_LOG_UPGRADES", () => {
     expect(upgrades).toEqual([
       "ws-server: upgrade received: room room-1, origin allowed",
       "ws-server: upgrade completed: room room-1",
-      "ws-server: upgrade received: room (invalid), origin rejected",
+      'ws-server: upgrade received: room (invalid), origin rejected ("https://evil.example")',
       "ws-server: upgrade completed: room (invalid)",
     ]);
     expect(upgrades.join("\n")).not.toContain("127.0.0.1");
