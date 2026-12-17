@@ -3,6 +3,7 @@ import WebSocket from "ws";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
 import { MemoryStore } from "./persistence/store.js";
+import { messageRefusal } from "./protocol.js";
 import {
   CLOSE_BUSY,
   CLOSE_RATE_LIMITED,
@@ -56,10 +57,15 @@ function open(port: number, room: string, ip?: string): WebSocket {
   return ws;
 }
 
-/** "admitted" once the server sends its first message, else the close code. */
+/** "admitted" once the server sends its first message other than a refusal, else the close code. */
 function outcome(ws: WebSocket): Promise<"admitted" | number> {
   return new Promise((resolve) => {
-    ws.once("message", () => resolve("admitted"));
+    const onMessage = (data: WebSocket.RawData) => {
+      if ((data as Buffer)[0] === messageRefusal) return;
+      ws.off("message", onMessage);
+      resolve("admitted");
+    };
+    ws.on("message", onMessage);
     ws.once("close", (code) => resolve(code));
   });
 }

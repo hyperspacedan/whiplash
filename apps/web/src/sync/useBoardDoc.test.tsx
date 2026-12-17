@@ -24,6 +24,7 @@ vi.mock("y-websocket", () => ({
     off = vi.fn();
     wsconnected = false;
     synced = false;
+    messageHandlers: unknown[] = [];
     constructor() {
       h.created.push(this);
     }
@@ -31,6 +32,7 @@ vi.mock("y-websocket", () => ({
 }));
 
 import { WAKE_FALLBACK_MS } from "./connectionStatus";
+import { MESSAGE_REFUSAL } from "./refusal";
 import { useBoardDoc } from "./useBoardDoc";
 
 const providers = () => h.created as FakeProvider[];
@@ -68,6 +70,12 @@ describe("useBoardDoc lifecycle", () => {
     expect(result.current.doc).not.toBeNull();
     expect(result.current.provider).toBe(providers()[0]);
     expect(result.current.status).toBe("connecting");
+  });
+
+  it("installs the refusal-message handler on the provider", () => {
+    renderHook(() => useBoardDoc("room-a", "ws://x"));
+    const p = providers()[0] as unknown as { messageHandlers: unknown[] };
+    expect(typeof p.messageHandlers[MESSAGE_REFUSAL]).toBe("function");
   });
 
   it("destroys the doc and provider on unmount", () => {

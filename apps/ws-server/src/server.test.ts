@@ -67,7 +67,14 @@ function rawHandshake(
 function closeCodeAfterHandshake(bytes: Buffer): number | null {
   const headEnd = bytes.indexOf("\r\n\r\n");
   if (headEnd < 0) return null;
-  const frame = bytes.subarray(headEnd + 4);
+  // Skips data frames (the refusal message precedes the close); server frames are unmasked.
+  let frame = bytes.subarray(headEnd + 4);
+  while (frame.length >= 2 && frame[0] !== 0x88) {
+    const len = frame[1] & 0x7f;
+    const [header, size] = len === 126 ? [4, frame.length >= 4 ? frame.readUInt16BE(2) : Infinity] : [2, len];
+    if (frame.length < header + size) return null;
+    frame = frame.subarray(header + size);
+  }
   if (frame.length < 4 || frame[0] !== 0x88) return null;
   return frame.readUInt16BE(2);
 }

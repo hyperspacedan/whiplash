@@ -4,6 +4,7 @@ import { type RawData, WebSocket, WebSocketServer } from "ws";
 import { removeAwarenessStates } from "y-protocols/awareness";
 import {
   encodeAwareness,
+  encodeRefusal,
   encodeSyncStep1,
   handleMessage,
   onSend,
@@ -218,6 +219,7 @@ export async function createWsServer({
       // happens on 'close'.
       conn.on("error", () => {});
       if (closing) {
+        send(conn, encodeRefusal(CLOSE_GOING_AWAY, "server shutting down"));
         conn.close(CLOSE_GOING_AWAY, "server shutting down");
         return;
       }
@@ -282,6 +284,7 @@ export async function createWsServer({
    */
   function rejectConn(conn: WebSocket, code: number, reason: string): void {
     rejected.add(conn);
+    send(conn, encodeRefusal(code, reason));
     conn.close(code, reason);
     const force = setTimeout(() => conn.terminate(), CLOSE_GRACE_MS);
     force.unref();
@@ -504,6 +507,7 @@ export async function createWsServer({
         clearTimeout(force);
         resolve();
       });
+      send(conn, encodeRefusal(CLOSE_GOING_AWAY, "server shutting down"));
       conn.close(CLOSE_GOING_AWAY, "server shutting down");
     });
   }

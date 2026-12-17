@@ -12,6 +12,7 @@ import {
   type ProviderStatusEvent,
 } from "./connectionStatus";
 import { cooldownMs, shouldReconnect } from "./reconnect";
+import { installRefusalHandler } from "./refusal";
 
 type StatusStore = {
   get: () => ConnectionStatus;
@@ -134,6 +135,8 @@ export function useBoardDoc(
       connect: false,
       shouldReconnect: (e) => shouldReconnect(e.code),
     });
+    // The server's refusal message stands in for close frames a proxy drops.
+    installRefusalHandler(provider);
     // `event` is null when the client closed the socket itself.
     let cooldown: ReturnType<typeof setTimeout> | null = null;
     // The last notice shown; not repeated (e.g. on every cool-down retry) until a connection syncs
