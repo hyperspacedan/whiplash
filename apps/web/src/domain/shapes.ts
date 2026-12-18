@@ -10,9 +10,9 @@ export const MAX_DRAWING_BYTES = 20480;
 const coord = z.number().min(0).max(100);
 
 /**
- * Largest seed. The renderer passes roughjs `seed + 1`, which roughjs runs
- * through `Math.imul` (32-bit): keeping it within the positive int32 range
- * means it can never wrap to 0, where roughjs falls back to Math.random.
+ * Largest seed. Shapes are now drawn with exact geometry and the seed is unused by the
+ * renderer, but it stays in the schema (and its old int32-safe bound) so existing
+ * boards and exported files keep validating.
  */
 export const MAX_SEED = 2 ** 31 - 2;
 
