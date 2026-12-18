@@ -556,3 +556,10 @@ A log of non-obvious technical decisions: what the situation was, what was caugh
 - **`WS_LOG_UPGRADES=1`** logs each upgrade's room and origin verdict (the rejected `Origin` value, never the client address). Off by default.
 - **The server sends a refusal message (type 100: code, reason) before every close it initiates** (rejections and shutdown's 1001). The client handles it by running y-websocket's own close path with that code, so notices, cool-downs, `closed` and waking behave as if the close frame had arrived; the real close frame, if it does arrive, is then ignored. Old clients log "Unable to compute message" and carry on as before.
 **Why:** On the deploy a refusal must be visible and stop retries, and "Live" must mean the board is actually shared.
+
+## 2026-12-18 — Drawing shapes render with exact geometry, not roughjs
+
+**Context:** The custom-component pad's rectangle, ellipse, diamond, line and arrow tools rendered through roughjs.
+**Caught:** roughjs draws each outline as several wobbly overlapping strokes, so shapes looked sketched rather than like the shape the user picked.
+**Fix:** Those shapes render as single clean SVG paths (`H`/`V` edges, two true arcs for ellipses, one chevron for the arrowhead); filled shapes are one path with fill and stroke. Freehand pen strokes keep perfect-freehand. roughjs is removed; the stored per-shape `seed` stays in the schema, unused, so existing drawings and exports still validate.
+**Why:** The shape tools exist to give precise forms; the pen covers the hand-drawn look.

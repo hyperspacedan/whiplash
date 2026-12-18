@@ -1,5 +1,3 @@
-import rough from "roughjs";
-import type { Drawable } from "roughjs/bin/core";
 import { getStroke } from "perfect-freehand";
 import type { Shape, StrokeColor } from "@/domain/shapes";
 
@@ -13,7 +11,8 @@ const PEN_SIZE = { thin: 2.5, bold: 5 } as const;
 const ARROW_HEAD_LENGTH = 9;
 const ARROW_HEAD_ANGLE = Math.PI / 7;
 
-const generator = rough.generator();
+/** A coordinate for path data: at most two decimals, no trailing zeros. */
+const n = (v: number) => String(Math.round(v * 100) / 100);
 
 /**
  * Standard quadratic-midpoint outline helper from the perfect-freehand README.
@@ -34,15 +33,6 @@ function getSvgPathFromStroke(points: number[][]): string {
   return result + "Z";
 }
 
-function fromDrawable(drawable: Drawable): PathSpec[] {
-  return generator.toPaths(drawable).map((p) => ({
-    d: p.d,
-    stroke: p.stroke && p.stroke !== "none" ? p.stroke : null,
-    fill: p.fill && p.fill !== "none" ? p.fill : null,
-    strokeWidth: p.strokeWidth,
-  }));
-}
-
 export function renderShapes(
   shapes: Shape[],
   palette: Record<StrokeColor, string>,
@@ -53,44 +43,35 @@ export function renderShapes(
   for (const s of shapes) {
     const color = palette[s.stroke];
     const strokeWidth = STROKE_WIDTH[s.width];
-    const opts = { seed: s.seed + 1, roughness: 1.2, bowing: 1, strokeWidth, stroke: color };
-    const line = (x1: number, y1: number, x2: number, y2: number) =>
-      fromDrawable(generator.line(x1, y1, x2, y2, opts));
+    const outline = (d: string, filled = false): PathSpec => ({ d, stroke: color, fill: filled ? color : null, strokeWidth });
+    const segment = (x1: number, y1: number, x2: number, y2: number) => `M${n(x1)},${n(y1)}L${n(x2)},${n(y2)}`;
 
     switch (s.type) {
       case "rect":
-      case "ellipse":
+        paths.push(outline(`M${n(s.x)},${n(s.y)}H${n(s.x + s.w)}V${n(s.y + s.h)}H${n(s.x)}Z`, s.fill));
+        break;
+      case "ellipse": {
+        const rx = s.w / 2, ry = s.h / 2, cy = s.y + ry;
+        const arc = `A${n(rx)},${n(ry)} 0 1 0`;
+        paths.push(outline(`M${n(s.x)},${n(cy)}${arc} ${n(s.x + s.w)},${n(cy)}${arc} ${n(s.x)},${n(cy)}Z`, s.fill));
+        break;
+      }
       case "diamond": {
-        const o = s.fill ? { ...opts, fill: color, fillStyle: "solid" } : opts;
-        const drawable =
-          s.type === "rect"
-            ? generator.rectangle(s.x, s.y, s.w, s.h, o)
-            : s.type === "ellipse"
-              ? generator.ellipse(s.x + s.w / 2, s.y + s.h / 2, s.w, s.h, o)
-              : generator.polygon(
-                  [
-                    [s.x + s.w / 2, s.y],
-                    [s.x + s.w, s.y + s.h / 2],
-                    [s.x + s.w / 2, s.y + s.h],
-                    [s.x, s.y + s.h / 2],
-                  ],
-                  o,
-                );
-        paths.push(...fromDrawable(drawable));
+        const cx = s.x + s.w / 2, cy = s.y + s.h / 2;
+        paths.push(outline(`M${n(cx)},${n(s.y)}L${n(s.x + s.w)},${n(cy)}L${n(cx)},${n(s.y + s.h)}L${n(s.x)},${n(cy)}Z`, s.fill));
         break;
       }
       case "line":
-        paths.push(...line(s.x1, s.y1, s.x2, s.y2));
+        paths.push(outline(segment(s.x1, s.y1, s.x2, s.y2)));
         break;
       case "arrow": {
-        paths.push(...line(s.x1, s.y1, s.x2, s.y2));
+        paths.push(outline(segment(s.x1, s.y1, s.x2, s.y2)));
         const angle = Math.atan2(s.y2 - s.y1, s.x2 - s.x1);
-        for (const sign of [1, -1]) {
-          const a = angle + Math.PI + sign * ARROW_HEAD_ANGLE;
-          paths.push(
-            ...line(s.x2, s.y2, s.x2 + ARROW_HEAD_LENGTH * Math.cos(a), s.y2 + ARROW_HEAD_LENGTH * Math.sin(a)),
-          );
-        }
+        const [a, b] = [1, -1].map((sign) => {
+          const t = angle + Math.PI + sign * ARROW_HEAD_ANGLE;
+          return [s.x2 + ARROW_HEAD_LENGTH * Math.cos(t), s.y2 + ARROW_HEAD_LENGTH * Math.sin(t)];
+        });
+        paths.push(outline(`M${n(a[0])},${n(a[1])}L${n(s.x2)},${n(s.y2)}L${n(b[0])},${n(b[1])}`));
         break;
       }
       case "text":
