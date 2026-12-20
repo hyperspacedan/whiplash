@@ -214,6 +214,7 @@ export function CustomSection({ defs, empty, handlers, onNewCustom, onEditDef }:
           ref={sectionRef}
           tabIndex={-1}
           data-testid="palette-custom-section"
+          data-tour="custom-section"
           aria-labelledby="palette-custom"
           className="mt-3 outline-none"
         >

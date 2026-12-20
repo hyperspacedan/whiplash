@@ -121,7 +121,7 @@ export function Canvas() {
   const { onPointerMove, onPointerLeave } = useCursorPublisher();
 
   return (
-    <div className="relative h-full w-full" data-testid="canvas" onPointerMove={onPointerMove} onPointerLeave={onPointerLeave}>
+    <div className="relative h-full w-full" data-testid="canvas" data-tour="canvas" onPointerMove={onPointerMove} onPointerLeave={onPointerLeave}>
       <ReactFlow<FlowNode>
         nodes={nodes}
         edges={edges}

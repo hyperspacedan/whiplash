@@ -16,7 +16,14 @@ export default defineConfig({
   timeout: 120_000,
   expect: { timeout: DEPLOYED ? 90_000 : 15_000 },
   reporter: process.env.CI ? [["github"], ["html", { open: "never" }]] : "list",
-  use: { baseURL: BASE_URL },
+  use: {
+    baseURL: BASE_URL,
+    // Seed "tour seen" so the first-visit tour stays out of the way.
+    storageState: {
+      cookies: [],
+      origins: [{ origin: new URL(BASE_URL).origin, localStorage: [{ name: "whiplash:tour", value: "done-v1" }] }],
+    },
+  },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   globalTeardown: "./e2e/deploy/global-teardown.ts",
   webServer: DEPLOYED

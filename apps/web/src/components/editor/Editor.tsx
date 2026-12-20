@@ -10,6 +10,7 @@ import { CustomComponentDialog } from "../custom/CustomComponentDialog";
 import { Inspector } from "../inspector/Inspector";
 import { Palette } from "../palette/Palette";
 import { PaletteDragProvider, usePaletteDrag } from "../palette/useDnD";
+import { TourProvider } from "../tour/TourContext";
 import { TopBarActions } from "../topbar/TopBar";
 import { useBoard } from "./BoardContext";
 import { WakingBanner } from "./WakingBanner";
@@ -101,29 +102,32 @@ function Shell() {
   const [announcement, setAnnouncement] = useState("");
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-background text-foreground">
-      <TopBarFrame>
-        <TopBarActions
-          onNewCustom={openNewCustom}
-          onRunCritique={runCritique}
-          onAnnounce={setAnnouncement}
-          onOpenSettings={openSettings}
-        />
-      </TopBarFrame>
-      <div className="flex min-h-0 flex-1">
-        <Palette onNewCustom={openNewCustom} onEditDef={editCustom} />
-        <main className="relative min-w-0 flex-1">
-          <Canvas />
-          <WakingBanner />
-        </main>
-        <aside className="flex h-full w-72 flex-none flex-col border-l border-border bg-surface">
-          <section data-testid="inspector" aria-label="Inspector" className="max-h-[50%] flex-none overflow-y-auto">
-            <Inspector onEditDef={editCustom} />
-          </section>
-          <CritiquePanel ref={panelScroll} onReconcile={reconcileNow} announcement={announcement} />
-        </aside>
-      </div>
-      <CustomComponentDialog open={customDialog !== null} defId={customDialog?.defId ?? null} onClose={closeCustom} />
-      <SettingsDialog open={settingsOpen} onClose={closeSettings} />
+      {/* Per-browser first-visit tour; its fixed overlay renders here, above the dialogs below. */}
+      <TourProvider>
+        <TopBarFrame>
+          <TopBarActions
+            onNewCustom={openNewCustom}
+            onRunCritique={runCritique}
+            onAnnounce={setAnnouncement}
+            onOpenSettings={openSettings}
+          />
+        </TopBarFrame>
+        <div className="flex min-h-0 flex-1">
+          <Palette onNewCustom={openNewCustom} onEditDef={editCustom} />
+          <main className="relative min-w-0 flex-1">
+            <Canvas />
+            <WakingBanner />
+          </main>
+          <aside className="flex h-full w-72 flex-none flex-col border-l border-border bg-surface">
+            <section data-testid="inspector" data-tour="inspector" aria-label="Inspector" className="max-h-[50%] flex-none overflow-y-auto">
+              <Inspector onEditDef={editCustom} />
+            </section>
+            <CritiquePanel ref={panelScroll} onReconcile={reconcileNow} announcement={announcement} />
+          </aside>
+        </div>
+        <CustomComponentDialog open={customDialog !== null} defId={customDialog?.defId ?? null} onClose={closeCustom} />
+        <SettingsDialog open={settingsOpen} onClose={closeSettings} />
+      </TourProvider>
     </div>
   );
 }
