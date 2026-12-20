@@ -59,7 +59,7 @@ export function CritiquePanel({ onReconcile, ref, announcement }: Props) {
   );
 
   return (
-    <section data-testid="critique-panel" aria-labelledby="critique-heading" className="flex min-h-0 flex-1 flex-col border-t border-border">
+    <section data-testid="critique-panel" data-tour="critique-panel" aria-labelledby="critique-heading" className="flex min-h-0 flex-1 flex-col border-t border-border">
       <header className="flex flex-none items-center gap-2 px-4 pt-3 pb-2">
         <h2 id="critique-heading" className="text-sm font-semibold">
           Critique

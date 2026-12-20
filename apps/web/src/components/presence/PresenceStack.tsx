@@ -94,7 +94,7 @@ export function PresenceStack() {
   const cancel = () => setEditing(false);
 
   return (
-    <div data-testid="presence" className="flex items-center gap-2">
+    <div data-testid="presence" data-tour="presence" className="flex items-center gap-2">
       {peers.length > 0 && (
         <div role="group" aria-label="Also here" className="flex items-center -space-x-1.5">
           {peers.slice(0, MAX_AVATARS).map((p) => (

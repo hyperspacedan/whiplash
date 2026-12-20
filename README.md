@@ -86,6 +86,7 @@ database URL is ever logged.
 - **Connect**: drag from a node's handle to another node.
 - **Delete**: select, then press Delete or Backspace.
 - **Undo / redo**: Ctrl+Z (Cmd+Z on macOS) to undo; Ctrl+Shift+Z or Ctrl+Y to redo. Undo only reverts your own changes.
+- **Tour**: a short walkthrough opens on your first visit; replay it with the **?** button in the top bar.
 - **Export / import**: **Export JSON** and **Import JSON** in the top bar. Importing replaces the board, and asks first when other people are in it.
 
 ## Architecture

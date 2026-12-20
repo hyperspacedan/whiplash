@@ -98,6 +98,7 @@ export function RunCritiqueButton({ onRun, onAnnounce, className }: Props) {
     <button
       type="button"
       data-testid="run-critique"
+      data-tour="run-critique"
       className={className}
       onClick={onClick}
       aria-busy={busy}

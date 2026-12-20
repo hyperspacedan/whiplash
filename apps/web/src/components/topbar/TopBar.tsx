@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, Link2, Plus, Redo2, Settings, Undo2, Upload } from "lucide-react";
+import { CircleHelp, Download, Link2, Plus, Redo2, Settings, Undo2, Upload } from "lucide-react";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import type * as Y from "yjs";
 import { docToTopology, loadTopology } from "../../doc/topology";
@@ -17,6 +17,7 @@ import { useToast } from "../ui/ToastContext";
 import { ImportConfirm } from "./ImportConfirm";
 import { importConfirmText } from "./importConfirm";
 import { useBoard } from "../editor/BoardContext";
+import { useTour } from "../tour/TourContext";
 
 const BTN =
   "inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-surface px-2.5 text-[13px] font-medium text-foreground transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-surface";
@@ -58,6 +59,7 @@ export function ConnectionPill() {
   return (
     <span
       data-testid="topbar-connection"
+      data-tour="connection"
       data-status={status}
       role="status"
       title="Connection to the collaboration server"
@@ -90,6 +92,7 @@ export function TopBarActions({ onNewCustom, onRunCritique, onAnnounce, onOpenSe
   const importBtnRef = useRef<HTMLButtonElement>(null);
   const show = useToast();
   const { peers } = usePresence();
+  const { start: startTour } = useTour();
   // A parsed file waiting on the confirm, with the head-count the user was shown (UI state, not diagram state).
   const [pending, setPending] = useState<{ topology: Topology; others: number } | null>(null);
 
@@ -131,7 +134,7 @@ export function TopBarActions({ onNewCustom, onRunCritique, onAnnounce, onOpenSe
     <>
       <PresenceStack />
       <ConnectionPill />
-      <button type="button" data-testid="topbar-share" className={BTN} onClick={onShare} title="Copy a link to this board">
+      <button type="button" data-testid="topbar-share" data-tour="share" className={BTN} onClick={onShare} title="Copy a link to this board">
         <Link2 size={15} aria-hidden />
         Share
       </button>
@@ -140,6 +143,7 @@ export function TopBarActions({ onNewCustom, onRunCritique, onAnnounce, onOpenSe
       <button
         type="button"
         data-testid="critic-settings-open"
+        data-tour="settings"
         className={`${BTN} px-2`}
         onClick={onOpenSettings}
         aria-haspopup="dialog"
@@ -148,8 +152,18 @@ export function TopBarActions({ onNewCustom, onRunCritique, onAnnounce, onOpenSe
       >
         <Settings size={15} aria-hidden />
       </button>
+      <button
+        type="button"
+        data-testid="topbar-tour"
+        className={`${BTN} px-2`}
+        onClick={startTour}
+        aria-label="Take the tour"
+        title="Take the tour"
+      >
+        <CircleHelp size={15} aria-hidden />
+      </button>
       <span className="mx-1 h-5 w-px bg-border" aria-hidden />
-      <button type="button" data-testid="topbar-custom" className={BTN} onClick={onNewCustom} aria-haspopup="dialog">
+      <button type="button" data-testid="topbar-custom" data-tour="custom-button" className={BTN} onClick={onNewCustom} aria-haspopup="dialog">
         <Plus size={15} aria-hidden />
         Custom component
       </button>

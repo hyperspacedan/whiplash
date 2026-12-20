@@ -21,7 +21,18 @@ export default defineConfig({
   testIgnore: "deploy/**",
   // CI uploads the HTML report when a run fails.
   reporter: process.env.CI ? [["github"], ["html", { open: "never" }]] : "list",
-  use: { baseURL: "http://localhost:3100" },
+  use: {
+    baseURL: "http://localhost:3100",
+    // Every spec starts as a returning visitor on each web app, so the first-visit tour stays out
+    // of the way. Config `use` options apply to `browser.newContext()` too. e2e/tour.spec.ts clears this.
+    storageState: {
+      cookies: [],
+      origins: [3100, 3101, 3103].map((port) => ({
+        origin: `http://localhost:${port}`,
+        localStorage: [{ name: "whiplash:tour", value: "done-v1" }],
+      })),
+    },
+  },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   // All serve production builds: run `npm run build` (all workspaces) before `npm run e2e`.
   webServer: [

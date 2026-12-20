@@ -131,6 +131,7 @@ export function Palette({ onNewCustom, onEditDef }: PaletteProps) {
   return (
     <aside
       data-testid="palette"
+      data-tour="palette"
       aria-label="Component palette"
       className="flex h-full w-60 flex-none flex-col border-r border-border bg-surface"
     >

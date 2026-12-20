@@ -563,3 +563,12 @@ A log of non-obvious technical decisions: what the situation was, what was caugh
 **Caught:** roughjs draws each outline as several wobbly overlapping strokes, so shapes looked sketched rather than like the shape the user picked.
 **Fix:** Those shapes render as single clean SVG paths (`H`/`V` edges, two true arcs for ellipses, one chevron for the arrowhead); filled shapes are one path with fill and stroke. Freehand pen strokes keep perfect-freehand. roughjs is removed; the stored per-shape `seed` stays in the schema, unused, so existing drawings and exports still validate.
 **Why:** The shape tools exist to give precise forms; the pen covers the hand-drawn look.
+
+## 2026-12-20 — Board walkthrough
+
+**Context:** New visitors land on a busy board with no hint of what the palette, critic or settings do.
+**Decisions:**
+- **An in-house spotlight overlay and callout card, not react-joyride or driver.js.** It is a few hundred lines on `motion/react`, which the app already ships, and reuses `useModalContainment`, so focus and keys stay inside the tour and never reach the canvas (no undo or delete while it is open).
+- **Seen once per browser, under `localStorage` `whiplash:tour` = `done-v1`.** Never in the Y.Doc or awareness. Blocked storage only means the tour may show again; the **?** button in the top bar replays it.
+- **e2e seeds the flag through config-level `storageState`** for every web app origin (3100, 3101, 3103 and the deploy suite's), so existing specs, including their extra `browser.newContext()` clients, never see the tour; `tour.spec.ts` clears it.
+**Why:** A short guided look around helps first-time visitors, and must never get in the way of returning ones or of the test suite.
