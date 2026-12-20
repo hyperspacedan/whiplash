@@ -1,5 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
+import { TOUR_AUTO_START_MS } from "../src/tour/timing";
 import { centre, dragToCanvas, newBoard } from "./helpers";
+
+// A negative check: wait well past the auto-start delay, then expect no tour.
+const PAST_AUTO_START_MS = TOUR_AUTO_START_MS + 900;
 
 // A first visit: no seeded "tour seen" flag (the config seeds it for every other spec).
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -58,7 +62,7 @@ test("first visit shows the tour, Next/Back work, Done hides it, reload does not
 
   await page.reload();
   await expect(page.locator(".react-flow")).toBeVisible();
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(PAST_AUTO_START_MS);
   await expect(card).toBeHidden();
 });
 

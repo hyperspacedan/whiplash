@@ -46,7 +46,7 @@ explains it in a callout card.
 | 6 | Run critique | the Run critique button |
 | 7 | Critique panel | the critique panel |
 | 8 | Critic settings | the settings gear (copy notes the key stays in this browser) |
-| 9 | Share and presence | presence avatars + Live pill + Share (one combined box) |
+| 9 | Share and presence | presence avatars + connection status pill + Share (one combined box) |
 
 Copy is the builder's, one or two plain sentences each, no "free tier" wording.
 

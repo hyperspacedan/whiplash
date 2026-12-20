@@ -6,13 +6,24 @@ export type Placement = { top: number; left: number; side: "right" | "left" | "b
 const GAP = 12;
 const MARGIN = 12;
 
+/** The part of `r` inside the viewport, or null when none of it is (e.g. clipped off a narrow window). */
+function clipToViewport(r: Rect): Rect | null {
+  const left = Math.max(0, r.left);
+  const top = Math.max(0, r.top);
+  const right = Math.min(window.innerWidth, r.left + r.width);
+  const bottom = Math.min(window.innerHeight, r.top + r.height);
+  if (right <= left || bottom <= top) return null;
+  return { top, left, width: right - left, height: bottom - top };
+}
+
 function visibleRects(ids: readonly string[], root: ParentNode): Rect[] {
   const out: Rect[] = [];
   for (const id of ids) {
     const el = root.querySelector(`[data-tour="${id}"]`);
     if (!el) continue;
     const r = el.getBoundingClientRect();
-    if (r.width > 0 && r.height > 0) out.push({ top: r.top, left: r.left, width: r.width, height: r.height });
+    const clipped = clipToViewport({ top: r.top, left: r.left, width: r.width, height: r.height });
+    if (clipped) out.push(clipped);
   }
   return out;
 }

@@ -4,13 +4,23 @@ import { MotionGlobalConfig } from "motion/react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Rect } from "../../tour/geometry";
 import { BoardTour } from "./BoardTour";
+import { TOUR_MODAL_RECHECK_MS } from "../../tour/timing";
 import { TourProvider, useTour } from "./TourContext";
+
+const jsdomViewport = { width: window.innerWidth, height: window.innerHeight };
+function setViewport(width: number, height: number) {
+  Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: width });
+  Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: height });
+}
 
 beforeAll(() => {
   MotionGlobalConfig.skipAnimations = true;
+  // The board fixture is laid out for a 1280x800 window (targets off-screen count as missing).
+  setViewport(1280, 800);
 });
 afterAll(() => {
   MotionGlobalConfig.skipAnimations = false;
+  setViewport(jsdomViewport.width, jsdomViewport.height);
 });
 
 const fixtures: HTMLElement[] = [];
@@ -43,6 +53,12 @@ function board() {
     share: add("share", { top: 8, left: 1190, width: 70, height: 32 }),
   };
 }
+
+/** Motion writes styles on animation frames. */
+const flushFrames = () =>
+  act(async () => {
+    await new Promise((r) => setTimeout(r, 50));
+  });
 
 const progress = () => screen.getByTestId("tour-progress").textContent;
 const next = () => fireEvent.click(screen.getByTestId("tour-next"));
@@ -222,6 +238,60 @@ describe("BoardTour", () => {
     }
   });
 
+  it("announces each step after the first through a polite live region", () => {
+    board();
+    render(<BoardTour open onClose={vi.fn()} />);
+    const live = screen.getByTestId("tour-live");
+    expect(live.getAttribute("aria-live")).toBe("polite");
+    // The dialog's label and description already announce the first step on open.
+    expect(live.textContent).toBe("");
+    next();
+    expect(live.textContent).toContain("System components");
+    expect(live.textContent).toContain("Drag components");
+    expect(document.activeElement).toBe(screen.getByTestId("tour-next"));
+    back();
+    expect(live.textContent).toContain("Welcome to Whiplash");
+  });
+
+  it("re-measures the spotlight when a target changes size without a resize event", async () => {
+    const observers: { cb: ResizeObserverCallback; els: Element[] }[] = [];
+    class FakeRO {
+      els: Element[] = [];
+      constructor(public cb: ResizeObserverCallback) {
+        observers.push(this);
+      }
+      observe(el: Element) {
+        this.els.push(el);
+      }
+      unobserve() {}
+      disconnect() {
+        this.els = [];
+      }
+    }
+    vi.stubGlobal("ResizeObserver", FakeRO);
+    try {
+      const b = board();
+      render(<BoardTour open onClose={vi.fn()} />);
+      for (let i = 0; i < 7; i++) next();
+      expect(progress()).toBe("9 of 9");
+      const spot = screen.getByTestId("tour-spotlight");
+      await flushFrames();
+      expect(spot.style.left).toBe(`${1060 - 6}px`);
+      const watched = observers.flatMap((o) => o.els);
+      expect(watched).toContain(b.connection);
+      // The status pill grows ("Waking the server..." -> "Live" in reverse) and pushes presence left.
+      setRect(b.presence, { top: 8, left: 970, width: 60, height: 32 });
+      setRect(b.connection, { top: 8, left: 1035, width: 150, height: 32 });
+      act(() => {
+        for (const o of observers) if (o.els.length) o.cb([], o as unknown as ResizeObserver);
+      });
+      await flushFrames();
+      expect(spot.style.left).toBe(`${970 - 6}px`);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("renders nothing while closed", () => {
     board();
     render(<BoardTour open={false} onClose={vi.fn()} />);
@@ -268,6 +338,33 @@ describe("TourProvider", () => {
     expect(screen.getByTestId("tour-card")).toBeTruthy();
     expect(progress()).toBe("1 of 9");
     expect(screen.getByTestId("replay").dataset.open).toBe("true");
+  });
+
+  it("waits for an open dialog to close before auto-starting", () => {
+    const dialog = document.createElement("div");
+    dialog.setAttribute("aria-modal", "true");
+    document.body.appendChild(dialog);
+    fixtures.push(dialog);
+    render(<TourProvider />);
+    act(() => vi.advanceTimersByTime(600));
+    expect(screen.queryByTestId("tour-card")).toBeNull();
+    act(() => vi.advanceTimersByTime(TOUR_MODAL_RECHECK_MS * 3));
+    expect(screen.queryByTestId("tour-card")).toBeNull();
+    dialog.remove();
+    act(() => vi.advanceTimersByTime(TOUR_MODAL_RECHECK_MS));
+    expect(screen.getByTestId("tour-card")).toBeTruthy();
+    expect(progress()).toBe("1 of 9");
+  });
+
+  it("stops waiting for an open dialog on unmount", () => {
+    const dialog = document.createElement("div");
+    dialog.setAttribute("aria-modal", "true");
+    document.body.appendChild(dialog);
+    fixtures.push(dialog);
+    const { unmount } = render(<TourProvider />);
+    act(() => vi.advanceTimersByTime(600));
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("does not auto-start once seen", () => {

@@ -54,6 +54,29 @@ describe("resolveTarget", () => {
     add("connection", { top: 12, left: 570, width: 80, height: 28 });
     expect(resolveTarget(step("share"))).toEqual({ top: 10, left: 500, width: 150, height: 32 });
   });
+  it("skips a target that is fully off-screen and uses the fallback", () => {
+    add("custom-section", { top: 100, left: window.innerWidth + 10, width: 240, height: 80 });
+    add("custom-button", btn);
+    expect(resolveTarget(step("custom"))).toEqual(btn);
+    expect(isStepAvailable(step("custom"))).toBe(true);
+  });
+  it("treats a step whose only target is off-screen as unavailable", () => {
+    add("palette", { top: window.innerHeight + 5, left: 0, width: 240, height: 600 });
+    expect(resolveTarget(step("palette"))).toBeNull();
+    expect(isStepAvailable(step("palette"))).toBe(false);
+  });
+  it("clips a partly off-screen target to the viewport", () => {
+    const w = window.innerWidth;
+    add("palette", { top: -20, left: w - 100, width: 240, height: 120 });
+    expect(resolveTarget(step("palette"))).toEqual({ top: 0, left: w - 100, width: 100, height: 100 });
+  });
+  it("unions only the clipped, visible share targets", () => {
+    const w = window.innerWidth;
+    add("presence", { top: 10, left: w - 150, width: 60, height: 32 });
+    add("connection", { top: 12, left: w - 80, width: 120, height: 28 });
+    add("share", { top: 10, left: w + 50, width: 70, height: 32 });
+    expect(resolveTarget(step("share"))).toEqual({ top: 10, left: w - 150, width: 150, height: 32 });
+  });
   it("welcome has no target and is available", () => {
     expect(resolveTarget(step("welcome"))).toBeNull();
     expect(isStepAvailable(step("welcome"))).toBe(true);

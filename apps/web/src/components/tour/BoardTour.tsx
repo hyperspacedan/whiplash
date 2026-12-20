@@ -42,6 +42,11 @@ export function BoardTour({ open, onClose, steps = TOUR_STEPS }: Props) {
 
 type View = { rect: Rect | null; hasPrev: boolean; hasNext: boolean; vw: number; vh: number };
 
+const sameRect = (a: Rect | null, b: Rect | null) =>
+  a === b || (!!a && !!b && a.top === b.top && a.left === b.left && a.width === b.width && a.height === b.height);
+const sameView = (a: View, b: View) =>
+  sameRect(a.rect, b.rect) && a.hasPrev === b.hasPrev && a.hasNext === b.hasNext && a.vw === b.vw && a.vh === b.vh;
+
 function Body({ onClose, steps }: { onClose: Props["onClose"]; steps: readonly TourStep[] }) {
   const reduce = useReducedMotion();
   const isPresent = useIsPresent();
@@ -56,6 +61,9 @@ function Body({ onClose, steps }: { onClose: Props["onClose"]; steps: readonly T
   // Position moves animate only once the card has been measured and placed for real, so the
   // first open does not drift from the fallback spot to the measured one.
   const [settled, setSettled] = useState(false);
+  // Focus stays on Next, so step changes are announced through a live region. It stays empty
+  // until the first move: on open the dialog's label and description already announce step 1.
+  const [moved, setMoved] = useState(false);
 
   // Close once: a late resize or a double click must not report twice.
   const closedRef = useRef(false);
@@ -75,16 +83,20 @@ function Body({ onClose, steps }: { onClose: Props["onClose"]; steps: readonly T
     if (!available(index)) {
       const to = stepFrom(index, 1, available, steps.length);
       if (to === null) close("done");
-      else setIndex(to);
+      else {
+        setIndex(to);
+        setMoved(true);
+      }
       return;
     }
-    setView({
+    const next: View = {
       rect: resolveTarget(steps[index]),
       hasPrev: stepFrom(index, -1, available, steps.length) !== null,
       hasNext: stepFrom(index, 1, available, steps.length) !== null,
       vw: window.innerWidth,
       vh: window.innerHeight,
-    });
+    };
+    setView((prev) => (prev && sameView(prev, next) ? prev : next));
   }, [available, close, index, steps]);
 
   useLayoutEffect(() => {
@@ -97,6 +109,22 @@ function Body({ onClose, steps }: { onClose: Props["onClose"]; steps: readonly T
       window.removeEventListener("scroll", sync, true);
     };
   }, [sync]);
+
+  // Targets can move or resize without a window event (the status pill's text changes while the
+  // server wakes, shifting the top bar): watch the step's targets and their parents.
+  useEffect(() => {
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => sync());
+    const watched = new Set<Element>();
+    for (const t of steps[index].targets) {
+      const el = document.querySelector(`[data-tour="${t}"]`);
+      if (!el) continue;
+      watched.add(el);
+      if (el.parentElement) watched.add(el.parentElement);
+    }
+    for (const el of watched) ro.observe(el);
+    return () => ro.disconnect();
+  }, [index, steps, sync]);
 
   // Measure the card after each step renders so placement uses its real height.
   useLayoutEffect(() => {
@@ -126,8 +154,10 @@ function Body({ onClose, steps }: { onClose: Props["onClose"]; steps: readonly T
   const go = (dir: 1 | -1) => {
     if (closedRef.current) return;
     const to = stepFrom(index, dir, available, steps.length);
-    if (to !== null) setIndex(to);
-    else if (dir === 1) close("done");
+    if (to !== null) {
+      setIndex(to);
+      setMoved(true);
+    } else if (dir === 1) close("done");
   };
 
   const modal = useModalContainment(cardRef, () => close("skip"), isPresent);
@@ -204,6 +234,9 @@ function Body({ onClose, steps }: { onClose: Props["onClose"]; steps: readonly T
             {step.body}
           </p>
         </motion.div>
+        <p data-testid="tour-live" aria-live="polite" aria-atomic="true" className="sr-only">
+          {moved ? `Step ${index + 1} of ${steps.length}. ${step.title}. ${step.body}` : ""}
+        </p>
         <footer className="flex items-center justify-end gap-2 border-t border-border px-5 py-3">
           <button type="button" data-testid="tour-skip" className={LINK} onClick={() => close("skip")}>
             Skip tour

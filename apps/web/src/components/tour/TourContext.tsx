@@ -3,10 +3,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { localStorageOrNull } from "../../critic/settings";
 import { hasSeenTour, markTourSeen } from "../../tour/storage";
+import { TOUR_AUTO_START_MS, TOUR_MODAL_RECHECK_MS } from "../../tour/timing";
 import { BoardTour } from "./BoardTour";
 
-/** First-visit tour waits this long after the board mounts, so the layout has settled. */
-export const TOUR_AUTO_START_MS = 600;
+export { TOUR_AUTO_START_MS };
+
+/** Another dialog (critic settings, custom component, delete confirm) is open: its focus trap would fight the tour's. */
+const modalOpen = () => document.querySelector('[aria-modal="true"]') !== null;
 
 type TourApi = { start: () => void; open: boolean };
 
@@ -29,11 +32,15 @@ export function TourProvider({ children, autoStart = true }: { children?: ReactN
 
   useEffect(() => {
     if (!autoStart || hasSeenTour(localStorageOrNull())) return;
-    autoTimer.current = setTimeout(() => {
+    const attempt = () => {
       autoTimer.current = null;
       // Re-check: the tour may have been seen (e.g. via ?) while waiting.
-      if (!hasSeenTour(localStorageOrNull())) setOpen(true);
-    }, TOUR_AUTO_START_MS);
+      if (hasSeenTour(localStorageOrNull())) return;
+      // Defer, not drop: wait for the other dialog to close, then open.
+      if (modalOpen()) autoTimer.current = setTimeout(attempt, TOUR_MODAL_RECHECK_MS);
+      else setOpen(true);
+    };
+    autoTimer.current = setTimeout(attempt, TOUR_AUTO_START_MS);
     return cancelAuto;
   }, [autoStart, cancelAuto]);
 

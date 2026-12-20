@@ -60,7 +60,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
   {
     id: "share",
     title: "Share and collaborate",
-    body: "See who else is on the board and watch their live cursors. The Live pill shows your connection, and Share gives you a link to invite others.",
+    body: "See who else is on the board and watch their live cursors. The status pill shows whether you are connected, and Share gives you a link to invite others.",
     targets: ["presence", "connection", "share"],
     union: true,
   },
