@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { localStorageOrNull } from "../../critic/settings";
 import { hasSeenTour, markTourSeen } from "../../tour/storage";
 import { BoardTour } from "./BoardTour";
@@ -17,13 +17,25 @@ export const useTour = () => useContext(TourContext);
 /** Owns the tour's open state. Per browser only: never touches the Y.Doc or awareness. */
 export function TourProvider({ children, autoStart = true }: { children?: ReactNode; autoStart?: boolean }) {
   const [open, setOpen] = useState(false);
-  const start = useCallback(() => setOpen(true), []);
+  const autoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelAuto = useCallback(() => {
+    if (autoTimer.current !== null) clearTimeout(autoTimer.current);
+    autoTimer.current = null;
+  }, []);
+  const start = useCallback(() => {
+    cancelAuto();
+    setOpen(true);
+  }, [cancelAuto]);
 
   useEffect(() => {
     if (!autoStart || hasSeenTour(localStorageOrNull())) return;
-    const t = setTimeout(start, TOUR_AUTO_START_MS);
-    return () => clearTimeout(t);
-  }, [autoStart, start]);
+    autoTimer.current = setTimeout(() => {
+      autoTimer.current = null;
+      // Re-check: the tour may have been seen (e.g. via ?) while waiting.
+      if (!hasSeenTour(localStorageOrNull())) setOpen(true);
+    }, TOUR_AUTO_START_MS);
+    return cancelAuto;
+  }, [autoStart, cancelAuto]);
 
   const onClose = useCallback(() => {
     markTourSeen(localStorageOrNull());

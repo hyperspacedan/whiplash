@@ -52,7 +52,10 @@ function Body({ onClose, steps }: { onClose: Props["onClose"]; steps: readonly T
   const available = useCallback((i: number) => isStepAvailable(steps[i]), [steps]);
   const [index, setIndex] = useState(() => stepFrom(-1, 1, available, steps.length) ?? 0);
   const [view, setView] = useState<View | null>(null);
-  const [cardSize, setCardSize] = useState(CARD_FALLBACK);
+  const [cardSize, setCardSize] = useState<{ width: number; height: number } | null>(null);
+  // Position moves animate only once the card has been measured and placed for real, so the
+  // first open does not drift from the fallback spot to the measured one.
+  const [settled, setSettled] = useState(false);
 
   // Close once: a late resize or a double click must not report twice.
   const closedRef = useRef(false);
@@ -100,16 +103,21 @@ function Body({ onClose, steps }: { onClose: Props["onClose"]; steps: readonly T
     const el = cardRef.current;
     if (!el || el.offsetWidth === 0 || el.offsetHeight === 0) return;
     const size = { width: el.offsetWidth, height: el.offsetHeight };
-    setCardSize((s) => (s.width === size.width && s.height === size.height ? s : size));
-  }, [index, view]);
+    if (cardSize && !settled) {
+      // The measured placement has been rendered (without animation): later moves may animate.
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot flag after the first measured layout
+      setSettled(true);
+    }
+    setCardSize((s) => (s && s.width === size.width && s.height === size.height ? s : size));
+  }, [index, view, cardSize, settled]);
 
-  // Give focus back to whatever had it before the tour opened.
+  // Give focus back to whatever had it before the tour opened, as soon as the tour starts
+  // leaving (not on unmount: a replay opened during the exit animation owns focus by then).
+  const [before] = useState(() => document.activeElement);
   useEffect(() => {
-    const before = document.activeElement;
-    return () => {
-      if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
-    };
-  }, []);
+    if (isPresent) return;
+    if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
+  }, [isPresent, before]);
 
   useEffect(() => {
     nextRef.current?.focus({ preventScroll: true });
@@ -124,7 +132,7 @@ function Body({ onClose, steps }: { onClose: Props["onClose"]; steps: readonly T
 
   const modal = useModalContainment(cardRef, () => close("skip"), isPresent);
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
-    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+    if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && !e.altKey && !e.metaKey && !e.ctrlKey) {
       e.preventDefault();
       go(e.key === "ArrowRight" ? 1 : -1);
     }
@@ -136,9 +144,10 @@ function Body({ onClose, steps }: { onClose: Props["onClose"]; steps: readonly T
     ? { left: view.rect.left - PAD, top: view.rect.top - PAD, width: view.rect.width + PAD * 2, height: view.rect.height + PAD * 2 }
     : null;
   const vp = view ? { width: view.vw, height: view.vh } : { width: window.innerWidth, height: window.innerHeight };
-  const place = placeCard(spot, cardSize, vp);
+  const place = placeCard(spot, cardSize ?? CARD_FALLBACK, vp);
   const rise = reduce ? 0 : 6;
   const move = reduce ? { duration: 0 } : { duration: 0.25, ease: "easeOut" as const };
+  const cardMove = settled ? move : { duration: 0 };
 
   return (
     <motion.div
@@ -176,7 +185,7 @@ function Body({ onClose, steps }: { onClose: Props["onClose"]; steps: readonly T
         initial={{ opacity: 0, y: rise, left: place.left, top: place.top }}
         animate={{ opacity: 1, y: 0, left: place.left, top: place.top }}
         exit={{ opacity: 0, y: rise }}
-        transition={{ ...move, opacity: { duration: 0.15 } }}
+        transition={{ ...cardMove, opacity: { duration: 0.15 } }}
       >
         <motion.div
           key={step.id}

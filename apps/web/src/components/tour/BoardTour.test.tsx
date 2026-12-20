@@ -94,6 +94,39 @@ describe("BoardTour", () => {
     expect(progress()).toBe("2 of 9");
   });
 
+  it("ignores arrow keys with a modifier held", () => {
+    board();
+    render(<BoardTour open onClose={vi.fn()} />);
+    key("ArrowRight", { altKey: true });
+    key("ArrowRight", { metaKey: true });
+    key("ArrowRight", { ctrlKey: true });
+    expect(progress()).toBe("1 of 9");
+    key("ArrowRight");
+    key("ArrowLeft", { ctrlKey: true });
+    expect(progress()).toBe("2 of 9");
+  });
+
+  it("gives focus back on close, but not over a replay opened during the exit", async () => {
+    board();
+    const outside = document.createElement("button");
+    document.body.appendChild(outside);
+    fixtures.push(outside);
+    outside.focus();
+    const { rerender } = render(<BoardTour open onClose={vi.fn()} />);
+    expect(document.activeElement).toBe(screen.getByTestId("tour-next"));
+    rerender(<BoardTour open={false} onClose={vi.fn()} />);
+    expect(document.activeElement).toBe(outside);
+
+    rerender(<BoardTour open onClose={vi.fn()} />);
+    rerender(<BoardTour open={false} onClose={vi.fn()} />);
+    rerender(<BoardTour open onClose={vi.fn()} />);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(screen.getAllByTestId("tour-card")).toHaveLength(1);
+    expect(document.activeElement).toBe(screen.getByTestId("tour-next"));
+  });
+
   it("reads Done on the last available step and closes with done", () => {
     board();
     const onClose = vi.fn();
@@ -273,6 +306,22 @@ describe("TourProvider", () => {
     });
     expect(screen.getAllByTestId("tour-card")).toHaveLength(1);
     expect(progress()).toBe("1 of 9");
+  });
+
+  it("does not reopen when ? then Skip happen before the auto-start fires", async () => {
+    render(
+      <TourProvider>
+        <Replay />
+      </TourProvider>,
+    );
+    act(() => vi.advanceTimersByTime(100));
+    fireEvent.click(screen.getByTestId("replay"));
+    fireEvent.click(screen.getByTestId("tour-skip"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    expect(screen.queryByTestId("tour-card")).toBeNull();
+    expect(screen.getByTestId("replay").dataset.open).toBe("false");
   });
 
   it("marks the tour seen on done", () => {
